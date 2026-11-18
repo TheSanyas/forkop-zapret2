@@ -1,0 +1,100 @@
+#!/bin/sh
+set -eu
+plan=/var/run/forkop-zapret2-profiles
+
+applied_marks() {
+	jsonfilter -i /etc/sing-box/config.json -e '@.outbounds[*].routing_mark' 2>/dev/null |
+		awk '$0 >= 167772161 && $0 <= 167772415 { print }' | sort -n
+}
+
+clear_plan() {
+	[ -d "$1" ] || return 0
+	rm -f "$1"/manifest "$1"/*.args
+	rmdir "$1"
+}
+
+stop_if_running() {
+	if pidof nfqws2 >/dev/null; then
+		/etc/init.d/zapret2 stop
+	fi
+	! pidof nfqws2 >/dev/null
+}
+
+sync_profiles() {
+	local applied draft queue mark outbound identical
+	applied=
+	if pidof sing-box >/dev/null && nft list table inet ForkopTable >/dev/null 2>&1; then
+		applied=$(applied_marks)
+	fi
+	if [ -z "$applied" ]; then
+		stop_if_running
+		clear_plan "$plan"
+		return 0
+	fi
+
+	grep -q '^forkop_zapret_queue()' /opt/zapret2/common/nft.sh
+	grep -qx 'FILTER_TTL_EXPIRED_ICMP=0' /opt/zapret2/config
+	grep -qx 'DISABLE_CUSTOM=1' /opt/zapret2/config
+	grep -qx 'DISABLE_IPV6=1' /opt/zapret2/config
+	umask 077
+	draft=$(mktemp -d "$plan.XXXXXX")
+	trap "clear_plan '$draft'" EXIT
+	/usr/libexec/forkop-zapret2-strategy "$draft"
+	[ "$(awk 'NF == 3 { print $3 }' "$draft/manifest" | sort -n)" = "$applied" ]
+
+	identical=1
+	if cmp -s "$plan/manifest" "$draft/manifest"; then
+		while read -r queue mark outbound; do
+			cmp -s "$plan/$queue.args" "$draft/$queue.args" || identical=0
+		done < "$draft/manifest"
+	else
+		identical=0
+	fi
+	if [ "$identical" -eq 0 ]; then
+		stop_if_running
+		clear_plan "$plan"
+		mv "$draft" "$plan"
+	fi
+	if ! pidof nfqws2 >/dev/null; then
+		/etc/init.d/zapret2 start
+		sleep 1
+	fi
+	if ! verify_profiles; then
+		stop_if_running
+		clear_plan "$plan"
+		echo 'Zapret2 failed its queue and firewall checks.' >&2
+		return 1
+	fi
+}
+
+verify_profiles() {
+	local rules queue mark outbound expected=0
+	rules=$(nft list table inet zapret2)
+	while read -r queue mark outbound; do
+		awk -v queue="$queue" '$1 == queue { found=1 } END { exit !found }' /proc/net/netfilter/nfnetlink_queue || return 1
+		printf '%s\n' "$rules" | awk -v mark="$mark" -v queue="$queue" '
+			$0 ~ ("queue flags bypass to " queue "$") {
+				if (index($0, "meta mark & 0x020000ff == " mark)) outgoing++;
+				if (index($0, "ct mark & 0x020000ff == " mark)) incoming++;
+			}
+			END { exit !(outgoing == 2 && incoming == 2) }' || return 1
+		expected=$((expected + 4))
+	done < "$plan/manifest"
+	[ "$expected" -gt 0 ] &&
+		[ "$(printf '%s\n' "$rules" | awk '/queue (num|flags|to)/ {n++} END {print n+0}')" -eq "$expected" ]
+}
+
+case "${1:-}" in
+	status)
+		if pidof nfqws2 >/dev/null && [ -s "$plan/manifest" ] && verify_profiles; then
+			echo running
+		elif [ -z "$(applied_marks)" ] || ! pidof sing-box >/dev/null; then
+			echo waiting
+		else
+			echo stopped
+		fi
+		;;
+	sync) sync_profiles ;;
+	stop) stop_if_running && clear_plan "$plan" ;;
+	*) exit 2 ;;
+esac

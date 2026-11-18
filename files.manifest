@@ -1,0 +1,15 @@
+5d726b060c6d2af150c1d486d16591dcd00297a0effe56cb4aa0f73aaa9090c8 644 opt/zapret2/common/nft.sh
+92dc9ee098795e27eeea9e4ceeb850f6ad0a67d8733a86761f2049446c10d4f7 755 opt/zapret2/init.d/openwrt/zapret2
+cde4d43499a44c65d32bb412e22b623bc4f701cacd9860dc488ea47a47ed222a 644 usr/lib/forkop/config/validator.uc
+b51c63b67a62abf0789d3758065a09babfd6749e542cde365dc154a0d4fbb1c1 644 usr/lib/forkop/nft/sections.uc
+16962d7ec1d277beb6a8020a112a456bcf884d27c1044f9e3653a1122e2b159e 644 usr/lib/forkop/service/lifecycle.uc
+9f607047be0e46e3b435fc3acebc5d6d4044f9b80e0f8ae331e4406b2940f549 644 usr/lib/forkop/singbox/generator.uc
+4679499ae673bf79594df53cd2bcc13e250db935ace863a1db840089f3c3326a 644 usr/lib/forkop/singbox/route.uc
+absent 644 usr/lib/forkop/singbox/zapret2.uc
+absent 755 usr/libexec/forkop-zapret2-control
+absent 755 usr/libexec/forkop-zapret2-status
+absent 755 usr/libexec/forkop-zapret2-strategy
+8301579c50acf0c8d67c0c0d75d4ab608861b43102c481447732eb72ec2c8aca 644 usr/share/luci/menu.d/luci-app-forkop.json
+absent 644 usr/share/rpcd/acl.d/luci-app-forkop-zapret2.json
+absent 644 www/luci-static/resources/view/forkop-zapret2/control.js
+27192fca7e45926be3c04cde7d5f12a577b3d4d2f469d961f58ae1f878255751 644 www/luci-static/resources/view/forkop/main.js

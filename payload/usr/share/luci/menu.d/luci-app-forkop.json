@@ -1,0 +1,19 @@
+{
+  "admin/services/forkop": {
+    "title": "Forkop",
+    "order": 42,
+    "action": { "type": "firstchild" },
+    "depends": { "acl": [ "luci-app-forkop" ], "uci": { "forkop": true } }
+  },
+  "admin/services/forkop/overview": {
+    "title": "Forkop",
+    "order": 10,
+    "action": { "type": "view", "path": "forkop/forkop" }
+  },
+  "admin/services/forkop/zapret2": {
+    "title": "Zapret2",
+    "order": 20,
+    "action": { "type": "view", "path": "forkop-zapret2/control" },
+    "depends": { "acl": [ "luci-app-forkop-zapret2" ] }
+  }
+}

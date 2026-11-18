@@ -1,0 +1,334 @@
+diff --git a/fe-app-forkop/src/forkop/tabs/sections/actions.ts b/fe-app-forkop/src/forkop/tabs/sections/actions.ts
+index 06e007c..edf4ebe 100644
+--- a/fe-app-forkop/src/forkop/tabs/sections/actions.ts
++++ b/fe-app-forkop/src/forkop/tabs/sections/actions.ts
+@@ -22,6 +22,8 @@ function getActionOptionLabel(action: string) {
+       return 'Connection';
+     case 'dns':
+       return 'DNS';
++    case 'zapret2':
++      return 'Zapret2';
+     default:
+       return `${action}`;
+   }
+@@ -53,6 +55,7 @@ export function populateActionOptionValues(
+   option.value('bypass', 'Bypass');
+   option.value('block', 'Block');
+   option.value('dns', 'DNS');
++  option.value('zapret2', 'Zapret2');
+ 
+   const stored = `${currentAction || ''}`.trim();
+   if (stored && !option.keylist!.includes(stored)) {
+diff --git a/fe-app-forkop/src/forkop/tabs/sections/constants.ts b/fe-app-forkop/src/forkop/tabs/sections/constants.ts
+index 6422010..192f5e6 100644
+--- a/fe-app-forkop/src/forkop/tabs/sections/constants.ts
++++ b/fe-app-forkop/src/forkop/tabs/sections/constants.ts
+@@ -1,6 +1,6 @@
+ export const RULE_SET_ITEM_SETTINGS_KEY = 'rule_set_settings';
+ 
+-export const ROUTING_ACTIONS = ['connection', 'bypass', 'block'];
++export const ROUTING_ACTIONS = ['connection', 'bypass', 'block', 'zapret2'];
+ 
+ // The smallest object the validator and sing-box both accept; the tag becomes the tunnel's name.
+ export const JSON_ENDPOINT_PLACEHOLDER = [
+diff --git a/fe-app-forkop/src/forkop/tabs/sections/form.ts b/fe-app-forkop/src/forkop/tabs/sections/form.ts
+index 05086b4..f5dcbe0 100644
+--- a/fe-app-forkop/src/forkop/tabs/sections/form.ts
++++ b/fe-app-forkop/src/forkop/tabs/sections/form.ts
+@@ -185,6 +185,17 @@ export function createSectionContent(section: CBISection) {
+     return value;
+   };
+ 
++  const zapretStrategy = section.taboption(
++    'settings',
++    form.TextValue,
++    'zapret2_strategy',
++    'Стратегия Zapret2',
++    'Параметры nfqws2 для этой секции, например --filter-tcp=443 --filter-l7=tls --lua-desync=multisplit:pos=1,midsld. Пустое поле использует стандартную стратегию.',
++  );
++  zapretStrategy.depends('action', 'zapret2');
++  zapretStrategy.modalonly = true;
++  zapretStrategy.rmempty = true;
++
+   const dnsServerOption = section.taboption(
+     'settings',
+     form.DynamicList,
+diff --git a/fe-app-forkop/src/forkop/types.ts b/fe-app-forkop/src/forkop/types.ts
+index c3fa9d9..e57a167 100644
+--- a/fe-app-forkop/src/forkop/types.ts
++++ b/fe-app-forkop/src/forkop/types.ts
+@@ -224,7 +224,7 @@ export namespace Forkop {
+     sourceSection?: string;
+   }
+ 
+-  type RuleAction = 'connection' | 'bypass' | 'block';
++  type RuleAction = 'connection' | 'bypass' | 'block' | 'zapret2';
+   type ProxyConfigType =
+     | 'urltest'
+     | 'selector'
+diff --git a/forkop/files/usr/lib/config/validator.uc b/forkop/files/usr/lib/config/validator.uc
+index 47abfde..69a1430 100644
+--- a/forkop/files/usr/lib/config/validator.uc
++++ b/forkop/files/usr/lib/config/validator.uc
+@@ -18,6 +18,7 @@ let amnezia = require("singbox.amnezia");
+ let runtime_urltest = require("singbox.urltest");
+ let subscription_headers_module = require("singbox.subscription_headers");
+ let nft_state = require("nft.state");
++let zapret2 = require("singbox.zapret2");
+ 
+ let as_string = core_common.as_string;
+ let object_or_empty = core_common.object_or_empty;
+@@ -230,7 +231,7 @@ function rule_action(section) {
+ }
+ 
+ function rule_action_supported(action) {
+-    return contains([ "connection", "bypass", "block", "dns" ], as_string(action));
++    return contains([ "connection", "bypass", "block", "dns", "zapret2" ], as_string(action));
+ }
+ 
+ function find_section(sections, name) {
+@@ -1685,6 +1686,20 @@ function validate_runtime_config(context) {
+     let settings = settings_section();
+     let sections = sections_by_type("section");
+     let servers = sections_by_type("server");
++    try {
++        let profiles = zapret2.profiles(sections);
++        for (let name in keys(profiles)) {
++            try {
++                zapret2.check(profiles[name]);
++            }
++            catch (e) {
++                die("Section '" + section_label(name) + "': " + e.message);
++            }
++        }
++    }
++    catch (e) {
++        fail_validation(e.message);
++    }
+ 
+     let display_names = {};
+     validate_runtime_display_names(sections, "Section", display_names);
+diff --git a/forkop/files/usr/lib/nft/sections.uc b/forkop/files/usr/lib/nft/sections.uc
+index 3ab993d..7e55214 100644
+--- a/forkop/files/usr/lib/nft/sections.uc
++++ b/forkop/files/usr/lib/nft/sections.uc
+@@ -10,6 +10,7 @@ let object_or_empty = common.object_or_empty;
+ 
+ const CAPTURE_ACTIONS = {
+     connection: true,
++    zapret2: true,
+     block: true
+ };
+ 
+diff --git a/forkop/files/usr/lib/service/lifecycle.uc b/forkop/files/usr/lib/service/lifecycle.uc
+index 91c0579..2924ae2 100644
+--- a/forkop/files/usr/lib/service/lifecycle.uc
++++ b/forkop/files/usr/lib/service/lifecycle.uc
+@@ -59,6 +59,12 @@ function log(level, message) {
+         warn(message, "\n");
+ }
+ 
++function sync_zapret2(active) {
++    let control = "/usr/libexec/forkop-zapret2-control";
++    if (!exec.ok([ control, active ? "sync" : "stop" ]))
++        log("warn", "Failed to synchronize Zapret2 with the applied Forkop configuration");
++}
++
+ function config_fingerprint() {
+     return fs.readfile(paths.config) ?? "";
+ }
+@@ -219,6 +225,7 @@ function cleanup_network() {
+ 
+ function stop_runtime(keep_watcher) {
+     let ok = true;
++    sync_zapret2(false);
+     if (!keep_watcher)
+         watch.stop_worker();
+     rulesets.stop_worker();
+@@ -321,6 +328,7 @@ function start_runtime() {
+         log("error", "Failed to arm the sing-box crash watcher");
+         return false;
+     }
++    sync_zapret2(true);
+     return true;
+ }
+ 
+@@ -452,6 +460,7 @@ function crash_pause(pid) {
+     if (!lock.acquire(paths.lock, owner))
+         return 0;
+     if (fs.stat(paths.planned_stop) == null && nft_state.table_present(NFT_TABLE) && !health.sing_box_service_running()) {
++        sync_zapret2(false);
+         if (capture(false))
+             log("warn", crash_reason(int(pid)) + "; the capture is paused until procd restarts it");
+         else
+@@ -468,8 +477,10 @@ function crash_resume() {
+     if (!lock.acquire(paths.lock, owner))
+         return 0;
+     if (fs.stat(paths.planned_stop) == null && nft_state.table_present(NFT_TABLE) && !forkop_running()) {
+-        if (capture(true))
++        if (capture(true)) {
+             log("info", "sing-box restarted; traffic capture resumed");
++            sync_zapret2(true);
++        }
+         else
+             log("error", "Failed to resume the traffic capture after sing-box restarted");
+     }
+@@ -582,6 +593,7 @@ function reload_runtime(reason) {
+     if (worker_changed && !rulesets.start_worker())
+         return abort_reload("Failed to start the rule-set sync worker", true);
+ 
++    sync_zapret2(true);
+     if (nft_changed || config_changed || forced || worker_changed)
+         log("info", "Configuration applied");
+     else
+diff --git a/forkop/files/usr/lib/singbox/generator.uc b/forkop/files/usr/lib/singbox/generator.uc
+index 96c2953..d0a3f10 100644
+--- a/forkop/files/usr/lib/singbox/generator.uc
++++ b/forkop/files/usr/lib/singbox/generator.uc
+@@ -10,6 +10,7 @@ let runtime_tailscale = require("singbox.tailscale");
+ let subscription_headers_module = require("singbox.subscription_headers");
+ let runtime_urltest = require("singbox.urltest");
+ let connections = require("config.connections");
++let zapret2 = require("singbox.zapret2");
+ let runtime_settings_cache = null;
+ 
+ let as_string = common.as_string;
+@@ -1641,12 +1642,19 @@ function add_combined_route_for_section(config, section) {
+     }
+ }
+ 
+-function add_outbound_for_section(config, section) {
++function add_outbound_for_section(config, section, zapret_profiles) {
+     let action = option(section, "action", "");
+     let section_name = section[".name"];
+ 
+     if (connections.is_connections_action(action))
+         add_connections_outbound(config, section);
++    else if (action == "zapret2")
++        push(config.outbounds, {
++            type: "direct",
++            tag: outbound_tag(section_name),
++            // Preserve the Forkop bypass mark and identify this outbound for Zapret2.
++            routing_mark: runtime_constants.OUTBOUND_MARK | zapret_profiles[section_name].mark
++        });
+     else if (action == "bypass") {
+         /* route-only action */
+     }
+@@ -1735,7 +1743,7 @@ function server_route_rule(sections, routing_mode, routing_section_name, label)
+     if (routing_section == null)
+         runtime_generate_unsupported(label + " references missing routing section " + routing_section_name);
+     let action = option(routing_section, "action", "");
+-    if (action == "bypass" || action == "block")
++    if (action == "bypass" || action == "block" || action == "zapret2")
+         runtime_generate_unsupported(label + " routing section " + routing_section_name + " cannot use action " + action);
+     let target = runtime_route.target(routing_section, outbound_tag(routing_section[".name"]));
+     if (target.unsupported)
+@@ -1831,8 +1839,9 @@ function build(context) {
+     add_static_hosts_support(config, static_hosts);
+     for (let server in servers)
+         runtime_servers.add_server(config, server);
++    let zapret_profiles = zapret2.profiles(sections);
+     for (let section in sections)
+-        add_outbound_for_section(config, section);
++        add_outbound_for_section(config, section, zapret_profiles);
+     add_service_route_rules(config, sections);
+     for (let section in sections)
+         add_route_for_section(config, section);
+diff --git a/forkop/files/usr/lib/singbox/route.uc b/forkop/files/usr/lib/singbox/route.uc
+index e77f30f..99eeae8 100644
+--- a/forkop/files/usr/lib/singbox/route.uc
++++ b/forkop/files/usr/lib/singbox/route.uc
+@@ -57,6 +57,8 @@ function target(section, outbound_tag_name) {
+     let action = option(section, "action", "");
+     if (connections.is_connections_action(action))
+         return { action: "route", outbound: outbound_tag_name };
++    if (action == "zapret2")
++        return { action: "route", outbound: outbound_tag_name };
+     if (action == "bypass")
+         return { action: "route", outbound: runtime_constants.DIRECT_OUTBOUND_TAG };
+     if (action == "block")
+diff --git a/forkop/files/usr/lib/singbox/zapret2.uc b/forkop/files/usr/lib/singbox/zapret2.uc
+new file mode 100644
+--- /dev/null
++++ b/forkop/files/usr/lib/singbox/zapret2.uc
+@@ -0,0 +1,80 @@
++let common = require("core.common");
++let exec = require("core.exec");
++
++const binary = "/opt/zapret2/nfq2/nfqws2";
++const common_args = [
++    "--user=daemon", "--fwmark=0x40000000",
++    "--lua-init=@/opt/zapret2/lua/zapret-lib.lua",
++    "--lua-init=@/opt/zapret2/lua/zapret-antidpi.lua",
++    "--lua-init=@/opt/zapret2/lua/zapret-auto.lua"
++];
++const default_strategy =
++    "--filter-tcp=80 --filter-l7=http --payload=http_req " +
++    "--lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=multisplit:pos=method+2 --new " +
++    "--filter-tcp=443 --filter-l7=tls --payload=tls_client_hello " +
++    "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 --lua-desync=multidisorder:pos=1,midsld --new " +
++    "--filter-udp=443 --filter-l7=quic --payload=quic_initial --lua-desync=fake:blob=fake_default_quic:repeats=6";
++
++function normalize(value) {
++    let text = trim(common.as_string(value));
++    if (text == "")
++        return default_strategy;
++    if (length(text) > 8192)
++        die("Zapret2 strategy is too long.");
++    text = replace(text, /\\\r?\n/g, " ");
++    text = replace(text, /(^|\n)[ \t]*#[^\n]*/g, "\n");
++    text = replace(text, /="([^"\s]+)"/g, "=$1");
++    text = replace(text, /='([^'\s]+)'/g, "=$1");
++    return join(" ", split(trim(text), /\s+/));
++}
++
++function allows(token) {
++    if (token == "--new")
++        return true;
++    if (match(token, /^--(filter-(l3|l7|tcp|udp|ipp)|payload|in-range|out-range|hostlist-domains|hostlist-exclude-domains|comment)=[a-zA-Z0-9_.,:+*!~<>=#-]+$/))
++        return true;
++    if (match(token, /^--blob=[a-zA-Z0-9_]+:(0x[0-9a-fA-F]+|@\/opt\/zapret2\/files\/fake\/[a-zA-Z0-9_-]+\.bin)$/))
++        return true;
++    return !!match(token, /^--lua-desync=(drop|send|pktmod|http_domcase|http_hostcase|http_methodeol|http_unixeol|synack_split|synack|wsize|wssize|tls_client_hello_clone|syndata|rst|fake|multisplit|multidisorder|multidisorder_legacy|hostfakesplit|fakedsplit|fakeddisorder|tcpseg|oob|udplen|dht_dn)(:[a-zA-Z0-9_.,:+*!~<>=#-]+)?$/);
++}
++
++function profiles(sections) {
++    let active = filter(sections, (s) =>
++        common.bool_option(s, "enabled", true) && common.option(s, "action", "") == "zapret2");
++    if (length(active) > 16)
++        die("Too many active Zapret2 sections. This installation supports up to 16.");
++    sort(active, (a, b) => a[".name"] < b[".name"] ? -1 : a[".name"] > b[".name"] ? 1 : 0);
++    let used = {};
++    let result = {};
++    for (let section in active) {
++        let name = section[".name"];
++        let hash = 0;
++        for (let i = 0; i < length(name); i++)
++            hash = (hash * 33 + ord(name, i)) % 255;
++        let slot = hash + 1;
++        while (used[slot])
++            slot = slot % 255 + 1;
++        used[slot] = true;
++        result[name] = {
++            mark: 0x02000000 | slot,
++            queue: 300 + slot,
++            text: normalize(common.option(section, "zapret2_strategy", ""))
++        };
++    }
++    return result;
++}
++
++function argv(profile) {
++    let args = split(profile.text, " ");
++    for (let i = 0; i < length(args); i++)
++        if (!allows(args[i]))
++            die("Unsupported Zapret2 strategy parameter #" + (i + 1) + ".");
++    return [ ...common_args, "--qnum=" + profile.queue, ...args ];
++}
++
++function check(profile) {
++    if (exec.status([ binary, "--dry-run", ...argv(profile) ]) != 0)
++        die("The installed nfqws2 rejected the Zapret2 strategy. Check the option values and syntax.");
++}
++
++return { profiles, argv, check };

@@ -1,0 +1,9 @@
+{
+  "luci-app-forkop-zapret2": {
+    "description": "Read the status of the Zapret2 service managed by Forkop",
+    "read": {
+      "ubus": { "file": ["exec"] },
+      "file": { "/usr/libexec/forkop-zapret2-status": ["exec"] }
+    }
+  }
+}
