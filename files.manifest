@@ -9,7 +9,5 @@ absent 644 usr/lib/forkop/singbox/zapret2.uc
 absent 755 usr/libexec/forkop-zapret2-control
 absent 755 usr/libexec/forkop-zapret2-status
 absent 755 usr/libexec/forkop-zapret2-strategy
-8301579c50acf0c8d67c0c0d75d4ab608861b43102c481447732eb72ec2c8aca 644 usr/share/luci/menu.d/luci-app-forkop.json
 absent 644 usr/share/rpcd/acl.d/luci-app-forkop-zapret2.json
-absent 644 www/luci-static/resources/view/forkop-zapret2/control.js
 27192fca7e45926be3c04cde7d5f12a577b3d4d2f469d961f58ae1f878255751 644 www/luci-static/resources/view/forkop/main.js

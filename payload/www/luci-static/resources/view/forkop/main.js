@@ -5941,6 +5941,7 @@ function preserveScrollForPage(renderFn) {
 }
 
 // src/forkop/services/tab.service.ts
+var FORKOP_TABS = "#cbi-forkop > .cbi-tabmenu > [data-tab]";
 var TabService = class _TabService {
   constructor() {
     this.observer = null;
@@ -5968,7 +5969,7 @@ var TabService = class _TabService {
   }
   getTabsInfo() {
     const tabs = Array.from(
-      document.querySelectorAll(".cbi-tab, .cbi-tab-disabled")
+      document.querySelectorAll(FORKOP_TABS)
     );
     return tabs.map((el) => ({
       el,
@@ -5976,15 +5977,9 @@ var TabService = class _TabService {
       active: el.classList.contains("cbi-tab") && !el.classList.contains("cbi-tab-disabled")
     }));
   }
-  getActiveTabId() {
-    const active = document.querySelector(
-      ".cbi-tab:not(.cbi-tab-disabled)"
-    );
-    return active?.dataset.tab || null;
-  }
   notify() {
     const tabs = this.getTabsInfo();
-    const activeId = this.getActiveTabId();
+    const activeId = tabs.find((tab) => tab.active)?.id || null;
     if (activeId !== this.lastActiveId) {
       this.lastActiveId = activeId;
       this.callback?.(activeId, tabs);
@@ -12647,12 +12642,40 @@ var DashboardTab = {
   styles: styles4
 };
 
+// src/forkop/tabs/diagnostic/zapret2Status.ts
+var statusId = "fkp-zapret2-status";
+async function refreshZapret2Status() {
+  const status = document.getElementById(statusId);
+  if (!status) return;
+  const result = await executeShellCommand({
+    command: "/usr/libexec/forkop-zapret2-status",
+    args: [],
+    timeout: 4e3
+  });
+  if (!status.isConnected) return;
+  const value = result.code === 0 ? result.stdout.trim() : "";
+  status.textContent = value === "running" ? "\u0420\u0430\u0431\u043E\u0442\u0430\u0435\u0442" : value === "waiting" ? "\u041E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D \u2014 \u043D\u0435\u0442 \u0430\u043A\u0442\u0438\u0432\u043D\u043E\u0439 \u0441\u0435\u043A\u0446\u0438\u0438" : value === "stopped" ? "\u041E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D \u2014 \u043F\u0440\u043E\u0432\u0435\u0440\u044C \u0436\u0443\u0440\u043D\u0430\u043B Forkop" : "\u0421\u0442\u0430\u0442\u0443\u0441 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D";
+}
+function renderZapret2Status() {
+  const status = textE("strong", { id: statusId }, "\u041F\u0440\u043E\u0432\u0435\u0440\u043A\u0430\u2026");
+  status.setAttribute("aria-live", "polite");
+  return textE("div", { class: "fkp_diagnostic-page__controls__system-info" }, [
+    textE("div", {}, ["Zapret2: ", status]),
+    textE(
+      "button",
+      { type: "button", class: "btn cbi-button", click: refreshZapret2Status },
+      "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 Zapret2"
+    )
+  ]);
+}
+
 // src/forkop/tabs/diagnostic/renderDiagnostic.ts
 function render3() {
   return textE("div", { id: "diagnostic-status", class: "fkp_diagnostic-page" }, [
     textE("div", { class: "fkp_diagnostic-page__controls" }, [
       textE("div", { id: "fkp_diagnostic-page-actions" }),
-      textE("div", { id: "fkp_diagnostic-page-system-info" })
+      textE("div", { id: "fkp_diagnostic-page-system-info" }),
+      renderZapret2Status()
     ]),
     textE("div", { class: "fkp_diagnostic-page__results" }, [
       textE("div", { id: "fkp_diagnostic-page-run-check" }),
@@ -13968,6 +13991,7 @@ async function onPageMount2() {
   detachDiagnosticPage();
   diagnosticMounted = true;
   diagnosticMountId += 1;
+  void refreshZapret2Status();
   const mountId = diagnosticMountId;
   const hasRuntimeSnapshot = Boolean(getCachedRuntimeUiState());
   if (!hasRuntimeSnapshot) {

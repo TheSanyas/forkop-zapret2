@@ -1,3 +1,82 @@
+diff --git a/fe-app-forkop/src/forkop/services/tab.service.ts b/fe-app-forkop/src/forkop/services/tab.service.ts
+index 774b8db..717150d 100644
+--- a/fe-app-forkop/src/forkop/services/tab.service.ts
++++ b/fe-app-forkop/src/forkop/services/tab.service.ts
+@@ -6,6 +6,9 @@ type TabInfo = {
+ 
+ type TabChangeCallback = (activeId: string | null, allTabs: TabInfo[]) => void;
+ 
++// LuCI themes also use .cbi-tab for their outer navigation and section dialogs.
++const FORKOP_TABS = '#cbi-forkop > .cbi-tabmenu > [data-tab]';
++
+ class TabService {
+   private static instance: TabService;
+   private observer: MutationObserver | null = null;
+@@ -41,7 +44,7 @@ class TabService {
+ 
+   private getTabsInfo(): TabInfo[] {
+     const tabs = Array.from(
+-      document.querySelectorAll<HTMLElement>('.cbi-tab, .cbi-tab-disabled'),
++      document.querySelectorAll<HTMLElement>(FORKOP_TABS),
+     );
+     return tabs.map((el) => ({
+       el,
+@@ -52,16 +55,9 @@ class TabService {
+     }));
+   }
+ 
+-  private getActiveTabId(): string | null {
+-    const active = document.querySelector<HTMLElement>(
+-      '.cbi-tab:not(.cbi-tab-disabled)',
+-    );
+-    return active?.dataset.tab || null;
+-  }
+-
+   private notify() {
+     const tabs = this.getTabsInfo();
+-    const activeId = this.getActiveTabId();
++    const activeId = tabs.find((tab) => tab.active)?.id || null;
+ 
+     if (activeId !== this.lastActiveId) {
+       this.lastActiveId = activeId;
+diff --git a/fe-app-forkop/src/forkop/tabs/diagnostic/initController.ts b/fe-app-forkop/src/forkop/tabs/diagnostic/initController.ts
+index 2d9c276..f74fca0 100644
+--- a/fe-app-forkop/src/forkop/tabs/diagnostic/initController.ts
++++ b/fe-app-forkop/src/forkop/tabs/diagnostic/initController.ts
+@@ -49,6 +49,7 @@ import type { ServiceOperation } from './serviceTransition';
+ import { isActiveLuciTab } from '../../helpers/isActiveLuciTab';
+ import { formatOsRelease } from '../../helpers/osRelease';
+ import { formatSingBoxVersion } from '../../helpers/singBoxVersion';
++import { refreshZapret2Status } from './zapret2Status';
+ 
+ let latestCapabilitiesRequestId = 0;
+ let diagnosticLifecycleRegistered = false;
+@@ -647,6 +648,7 @@ async function onPageMount() {
+ 
+   diagnosticMounted = true;
+   diagnosticMountId += 1;
++  void refreshZapret2Status();
+   const mountId = diagnosticMountId;
+   const hasRuntimeSnapshot = Boolean(getCachedRuntimeUiState());
+ 
+diff --git a/fe-app-forkop/src/forkop/tabs/diagnostic/renderDiagnostic.ts b/fe-app-forkop/src/forkop/tabs/diagnostic/renderDiagnostic.ts
+index 0453829..f813027 100644
+--- a/fe-app-forkop/src/forkop/tabs/diagnostic/renderDiagnostic.ts
++++ b/fe-app-forkop/src/forkop/tabs/diagnostic/renderDiagnostic.ts
+@@ -1,11 +1,13 @@
+ // The controls come first, so on a narrow screen the check list does not stand above them.
+ 
+ import { E } from '../../../helpers/element';
++import { renderZapret2Status } from './zapret2Status';
+ export function render() {
+   return E('div', { id: 'diagnostic-status', class: 'fkp_diagnostic-page' }, [
+     E('div', { class: 'fkp_diagnostic-page__controls' }, [
+       E('div', { id: 'fkp_diagnostic-page-actions' }),
+       E('div', { id: 'fkp_diagnostic-page-system-info' }),
++      renderZapret2Status(),
+     ]),
+     E('div', { class: 'fkp_diagnostic-page__results' }, [
+       E('div', { id: 'fkp_diagnostic-page-run-check' }),
 diff --git a/fe-app-forkop/src/forkop/tabs/sections/actions.ts b/fe-app-forkop/src/forkop/tabs/sections/actions.ts
 index 06e007c..edf4ebe 100644
 --- a/fe-app-forkop/src/forkop/tabs/sections/actions.ts
@@ -332,3 +411,47 @@ new file mode 100644
 +}
 +
 +return { profiles, argv, check };
+diff --git a/fe-app-forkop/src/forkop/tabs/diagnostic/zapret2Status.ts b/fe-app-forkop/src/forkop/tabs/diagnostic/zapret2Status.ts
+new file mode 100644
+--- /dev/null
++++ b/fe-app-forkop/src/forkop/tabs/diagnostic/zapret2Status.ts
+@@ -0,0 +1,39 @@
++import { E } from '../../../helpers/element';
++import { executeShellCommand } from '../../../helpers/executeShellCommand';
++
++const statusId = 'fkp-zapret2-status';
++
++export async function refreshZapret2Status() {
++  const status = document.getElementById(statusId);
++  if (!status) return;
++
++  const result = await executeShellCommand({
++    command: '/usr/libexec/forkop-zapret2-status',
++    args: [],
++    timeout: 4000,
++  });
++  if (!status.isConnected) return;
++
++  const value = result.code === 0 ? result.stdout.trim() : '';
++  status.textContent =
++    value === 'running'
++      ? 'Работает'
++      : value === 'waiting'
++        ? 'Остановлен — нет активной секции'
++        : value === 'stopped'
++          ? 'Остановлен — проверь журнал Forkop'
++          : 'Статус недоступен';
++}
++
++export function renderZapret2Status() {
++  const status = E('strong', { id: statusId }, 'Проверка…');
++  status.setAttribute('aria-live', 'polite');
++  return E('div', { class: 'fkp_diagnostic-page__controls__system-info' }, [
++    E('div', {}, ['Zapret2: ', status]),
++    E(
++      'button',
++      { type: 'button', class: 'btn cbi-button', click: refreshZapret2Status },
++      'Обновить статус Zapret2',
++    ),
++  ]);
++}

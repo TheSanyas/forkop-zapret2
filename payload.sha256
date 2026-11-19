@@ -9,7 +9,5 @@ d146d7da5149c154a96e07b329e119fdb6bac64a0392bb7eb21e4f804258cf45  payload/usr/li
 a2d2cb94e23543806b5158f9dde47a65e4d0f01dd5fe0760966baad194940bf8  payload/usr/libexec/forkop-zapret2-control
 bcd2ad1eb3a02708823fbb4803d6960800542e61b258b12be3d9b03b30d59bf1  payload/usr/libexec/forkop-zapret2-status
 c521e5712231aaf622d81d9db0dc21948f170aef7db6cf82eae2b877bebcbb74  payload/usr/libexec/forkop-zapret2-strategy
-a4f02436fc9ffcb1380b7b739fe6f130c57967fe30ba2976748a23fadb92ac4c  payload/usr/share/luci/menu.d/luci-app-forkop.json
 ac8478f9121ae6f3f6094cde48cf6745c0a914f5ea1ad906786640c004fc2d1b  payload/usr/share/rpcd/acl.d/luci-app-forkop-zapret2.json
-38618b3c0c932ff1c67444497e13912e1758d95a22e77ad2a0327fce42082880  payload/www/luci-static/resources/view/forkop-zapret2/control.js
-4155f23559d59eb5bb52ec908bb46ad91ca2f5ea679ec3929ff7f02ec8cbae46  payload/www/luci-static/resources/view/forkop/main.js
+c8d311304a0ac53dc848be219b0aee064dc9f634e808497009237bcb1931a1c6  payload/www/luci-static/resources/view/forkop/main.js
