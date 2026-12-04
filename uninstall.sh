@@ -53,6 +53,12 @@ reload_forkop() {
 	[ -n "$mod_root" ] || /etc/init.d/forkop reload
 }
 
+restart_forkop_state() {
+	if [ -z "$mod_root" ] && /etc/init.d/forkop-state status >/dev/null 2>&1; then
+		/etc/init.d/forkop-state restart
+	fi
+}
+
 reload_luci() {
 	[ -n "$mod_root" ] || /etc/init.d/rpcd reload
 }
@@ -214,6 +220,9 @@ fi
 rmdir "$mod_root/www/luci-static/resources/view/forkop-zapret2" 2>/dev/null || true
 remove_bootstrapped_package
 [ "$was_running" -eq 0 ] || reload_forkop
+if grep -q ' usr/lib/forkop/service/state_service\.uc$' "$state/installed"; then
+	restart_forkop_state
+fi
 reload_luci
 archive="$state.removed.$(date +%Y%m%d-%H%M%S).$$"
 mv "$state" "$archive"

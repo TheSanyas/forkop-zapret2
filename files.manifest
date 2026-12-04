@@ -3,6 +3,7 @@
 cde4d43499a44c65d32bb412e22b623bc4f701cacd9860dc488ea47a47ed222a 644 usr/lib/forkop/config/validator.uc
 b51c63b67a62abf0789d3758065a09babfd6749e542cde365dc154a0d4fbb1c1 644 usr/lib/forkop/nft/sections.uc
 16962d7ec1d277beb6a8020a112a456bcf884d27c1044f9e3653a1122e2b159e 644 usr/lib/forkop/service/lifecycle.uc
+cb5a0a951931effff491b05e654b4df7b2089dfdc20a93d8366bda6e25ea33d0 644 usr/lib/forkop/service/state_service.uc
 9f607047be0e46e3b435fc3acebc5d6d4044f9b80e0f8ae331e4406b2940f549 644 usr/lib/forkop/singbox/generator.uc
 4679499ae673bf79594df53cd2bcc13e250db935ace863a1db840089f3c3326a 644 usr/lib/forkop/singbox/route.uc
 absent 644 usr/lib/forkop/singbox/zapret2.uc

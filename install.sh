@@ -106,6 +106,7 @@ while read -r previous digest mode path; do
 	atomic_copy "$src" "$mod_root/$path" "$mode"
 done < "$state/installed"
 [ "$was_running" -eq 0 ] || reload_forkop
+restart_forkop_state
 reload_luci
 trap - EXIT
 echo "Installed. To uninstall: sh $state/uninstall.sh"

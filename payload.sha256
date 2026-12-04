@@ -3,6 +3,7 @@ c939e2f4db4f62d3851cd342b8833ea986168a4d748612c6191fe1dc9956c578  payload/opt/za
 f1c9144c067b114ca25bfb1324ac013ba219af00381926fe29604cd0c5e430b7  payload/usr/lib/forkop/config/validator.uc
 42b53488b3e283f7fe81b248890fc670678d4756f320f5df1b8bbe53bbe69a75  payload/usr/lib/forkop/nft/sections.uc
 dc47928eced496ad2703e6b51cad776196c7345722f6fa0c42a23f64f7ef02f3  payload/usr/lib/forkop/service/lifecycle.uc
+0c94b78d8fd569bf1ef201bd8037aaed807370c33b98a7d5ab15ef0d78260ec8  payload/usr/lib/forkop/service/state_service.uc
 7a84e34dae623ededb84c8bec63b4424c09824d245cbbec498c68e269374e764  payload/usr/lib/forkop/singbox/generator.uc
 d146d7da5149c154a96e07b329e119fdb6bac64a0392bb7eb21e4f804258cf45  payload/usr/lib/forkop/singbox/route.uc
 5ab0fc5e2909a911f0798223196c5ce9d2e0049e67972dce63c3f1f62f47b651  payload/usr/lib/forkop/singbox/zapret2.uc

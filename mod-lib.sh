@@ -50,6 +50,12 @@ reload_forkop() {
 	[ -n "$mod_root" ] || /etc/init.d/forkop reload
 }
 
+restart_forkop_state() {
+	if [ -z "$mod_root" ] && /etc/init.d/forkop-state status >/dev/null 2>&1; then
+		/etc/init.d/forkop-state restart
+	fi
+}
+
 reload_luci() {
 	[ -n "$mod_root" ] || /etc/init.d/rpcd reload
 }

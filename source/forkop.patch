@@ -455,3 +455,145 @@ new file mode 100644
 +    ),
 +  ]);
 +}
+diff --git a/forkop/files/usr/lib/service/state_service.uc b/forkop/files/usr/lib/service/state_service.uc
+--- a/forkop/files/usr/lib/service/state_service.uc
++++ b/forkop/files/usr/lib/service/state_service.uc
+@@ -10,6 +10,7 @@
+ // request queues behind parked ones.
+ 
+ let fs = require("fs");
++let uloop = require("uloop");
+ let common = require("core.common");
+ let exec = require("core.exec");
+ let constants = require("core.constants");
+@@ -39,6 +40,7 @@
+ const LOG_TAIL_LINES = 200;
+ const LOG_BUFFER_LINES = 400;
+ const LOG_POLL_MS = 1500;
++const LOG_READ_TIMEOUT_MS = 2500;
+ // Log polling stops when nobody has asked for a while.
+ const LOG_INTEREST_MS = 60000;
+ 
+@@ -86,9 +88,55 @@
+ let settle_until_ms = 0;
+ let down_since_ms = 0;
+ 
+-function read_log_tail() {
+-    let data = exec.output([ "logread", "-l", LOG_TAIL_LINES, "-e", LOG_PATTERN ]);
+-    return filter(split(data ?? "", "\n"), (line) => line != "");
++let log_reads = {};
++
++function read_log(kind, args, reply) {
++    if (log_reads[kind]) {
++        push(log_reads[kind].replies, reply);
++        return;
++    }
++
++    let dir = fs.mkdtemp("/tmp/forkop-log.XXXXXX");
++    if (dir == null) {
++        reply(null);
++        return;
++    }
++
++    let path = dir + "/output";
++    let job = { replies: [ reply ], child: null, timer: null };
++    log_reads[kind] = job;
++
++    function finish(status) {
++        if (log_reads[kind] != job)
++            return;
++        delete log_reads[kind];
++        job.timer?.cancel();
++        let data = status == 0 ? fs.readfile(path) : null;
++        fs.unlink(path);
++        fs.rmdir(dir);
++        for (let callback in job.replies) {
++            try { callback(data); }
++            catch (e) { /* The requester may have disconnected. */ }
++        }
++    }
++
++    // Keep the ubus loop responsive even if logd never closes the read stream.
++    // exec makes the managed child the actual logread process.
++    job.child = uloop.process("/bin/sh", [
++        "-c", 'umask 077; output="$1"; shift; exec "$@" > "$output" 2>/dev/null',
++        "forkop-logread", path, "logread", ...args
++    ], getenv(), finish);
++
++    if (job.child == null) {
++        finish(1);
++        return;
++    }
++
++    job.cancel = () => {
++        exec.ok([ "kill", "-KILL", common.as_string(job.child.pid()) ]);
++        finish(1);
++    };
++    job.timer = uloop.timer(LOG_READ_TIMEOUT_MS, job.cancel);
+ }
+ 
+ // Matching the last known line rather than counting survives unrelated entries between two
+@@ -181,15 +229,17 @@
+ // when the last read is older than an interval.
+ function poll_log(force) {
+     let now = common.monotonic_ms();
+-    if (!force && now - last_log_poll_ms < LOG_POLL_MS)
+-        return false;
++    if (log_reads.tail || (!force && now - last_log_poll_ms < LOG_POLL_MS))
++        return;
+ 
+     last_log_poll_ms = now;
+-    if (!append_log_lines(new_log_lines(read_log_tail())))
+-        return false;
+-
+-    wake_log_waiters();
+-    return true;
++    read_log("tail", [ "-l", LOG_TAIL_LINES, "-e", LOG_PATTERN ], (data) => {
++        if (data == null)
++            return;
++        let lines = filter(split(data, "\n"), (line) => line != "");
++        if (append_log_lines(new_log_lines(lines)))
++            wake_log_waiters();
++    });
+ }
+ 
+ function log_interest() {
+@@ -404,8 +454,13 @@
+                 poll_log(false);
+                 if (request.args.cursor != null && int(request.args.cursor) == log_cursor)
+                     return { cursor: log_cursor, unchanged: true };
+-                let read = exec.capture_parallel([ [ "logread", "-e", LOG_PATTERN ] ])[0];
+-                return { cursor: log_cursor, text: read.status == 0 ? read.stdout : "" };
++                let cursor = log_cursor;
++                request.defer();
++                read_log("full", [ "-e", LOG_PATTERN ], (text) => {
++                    let cached = join("\n", map(log_lines, (entry) => entry.line));
++                    request.reply({ cursor, text: text ?? cached });
++                });
++                return null;
+             },
+             args: { cursor: 0, ubus_rpc_session: "" }
+         },
+@@ -450,12 +505,15 @@
+ 
+ function run() {
+     let ubus = require("ubus");
+-    let uloop = require("uloop");
+ 
+     uloop.init();
+     // libubox's SIGTERM handler only raises a flag uloop.run() clears, so a stop arriving before
+     // the loop runs would be lost and procd would kill the service; this handler is queued.
+-    uloop.signal("SIGTERM", () => uloop.end());
++    uloop.signal("SIGTERM", () => {
++        for (let kind in keys(log_reads))
++            log_reads[kind].cancel();
++        uloop.end();
++    });
+ 
+     let connection = ubus.connect();
+     if (connection == null) {
+@@ -517,3 +575,4 @@
+ 
+ warn("Usage: service/state_service.uc run\n");
+ exit(1);
++
