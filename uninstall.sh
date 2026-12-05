@@ -65,9 +65,6 @@ reload_luci() {
 
 zapret_version=0.9.20260307-r1
 deps_group=forkop-zapret2-mod-deps
-release_url=https://example.invalid/archived-package
-apk_rel="apk/zapret2-$zapret_version.apk"
-defaults_rel=etc/uci-defaults/zapret2-uci-def-cfg.sh
 
 apk_cmd() {
 	if [ -n "$mod_root" ]; then
@@ -75,52 +72,6 @@ apk_cmd() {
 	else
 		apk "$@"
 	fi
-}
-
-select_asset() {
-	arch=$(sed -n "s/^DISTRIB_ARCH='\([A-Za-z0-9_-][A-Za-z0-9_-]*\)'$/\1/p" "$mod_root/etc/openwrt_release")
-	asset_hash=$(awk -v arch="$arch" '$1 == arch {print $2}' "$base/archived-assets.sha256")
-	[ "${#asset_hash}" -eq 64 ] || die "No verified legacy package release for OpenWrt architecture: ${arch:-unknown}."
-	asset_name="zapret2_v0.9.20260307_$arch.zip"
-}
-
-check_fresh_package() {
-	command -v apk >/dev/null || die 'Automatic Zapret2 installation requires OpenWrt with apk.'
-	select_asset
-	if apk_cmd info -e zapret2 >/dev/null 2>&1; then
-		die 'Zapret2 is registered but its files are missing. Repair that installation first.'
-	fi
-	for path in /opt/zapret2 /etc/config/zapret2 /etc/init.d/zapret2 "/$defaults_rel" /etc/hotplug.d/iface/90-zapret2; do
-		[ "$(fingerprint "$mod_root$path")" = absent ] || die "Found an existing Zapret2 file: $path."
-	done
-	if apk_cmd info -e "$deps_group" >/dev/null 2>&1; then
-		die "Previous dependency transaction still exists: $deps_group."
-	fi
-}
-
-install_zapret_package() {
-	local archive="$state/download.zip" package="$state/zapret2.apk"
-	# This virtual package owns only the dependencies needed by this transaction.
-	apk_cmd add --force-non-repository --virtual "$deps_group" unzip coreutils coreutils-sleep coreutils-sort curl gzip \
-		kmod-nft-nat kmod-nft-offload kmod-nft-queue libc libcap libmnl0 libnetfilter-queue1 nftables zlib
-	if [ -n "${FORKOP_ZAPRET2_RELEASE_ARCHIVE:-}" ]; then
-		cp "$FORKOP_ZAPRET2_RELEASE_ARCHIVE" "$archive"
-	else
-		curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-			--connect-timeout 15 --max-time 180 --output "$archive" "$release_url/$asset_name"
-	fi
-	[ "$(sha "$archive")" = "$asset_hash" ] || die "Release checksum mismatch for $asset_name."
-	unzip -p "$archive" "$apk_rel" > "$package"
-	[ -s "$package" ] || die "Package $apk_rel is missing from $asset_name."
-
-	# Dependencies are already installed with their normal scripts. The pinned package's
-	# post-install script starts standalone Zapret2, so only this package skips scripts.
-	apk_cmd --no-network --repositories-file /dev/null --no-scripts \
-		add --allow-untrusted --force-non-repository "$package"
-	apk_cmd info -e zapret2 >/dev/null || die 'The pinned APK did not install.'
-	[ -f "$mod_root/$defaults_rel" ] || die 'Unexpected Zapret2 package layout.'
-	mv "$mod_root/$defaults_rel" "$state/zapret2-uci-defaults"
-	rm -f "$archive" "$package"
 }
 
 managed_zapret_version() {
@@ -201,9 +152,19 @@ remove_base_deps() {
 		apk_cmd del forkop-zapret2-mod-base-deps
 	fi
 }
+remove_local_scaffold() {
+	[ -f "$state/scaffold-owned" ] || return 0
+	if apk_cmd info -e "$deps_group" >/dev/null 2>&1; then apk_cmd del "$deps_group"; fi
+	if [ -d "$mod_root/opt/zapret2" ]; then
+		retained=$(mktemp -d "$state/zapret2-retained.XXXXXX")
+		mv "$mod_root/opt/zapret2" "$retained/zapret2"
+	fi
+	rm -f "$state/scaffold-owned"
+}
 if [ ! -s "$state/installed" ]; then
-	if [ -f "$state/bootstrap-owned" ] || [ -f "$state/base-deps-owned" ] || [ "$repair" -eq 1 ]; then
+	if [ -f "$state/bootstrap-owned" ] || [ -f "$state/scaffold-owned" ] || [ -f "$state/base-deps-owned" ] || [ "$repair" -eq 1 ]; then
 		remove_bootstrapped_package
+		remove_local_scaffold
 		remove_base_deps
 		mv "$state" "$state.removed.$(date +%Y%m%d-%H%M%S).$$"
 		echo 'Incomplete Zapret2 package installation removed.'
@@ -215,14 +176,16 @@ fi
 
 selected_path() {
 	[ "$component_only" -eq 0 ] && return 0
-	case "$1" in opt/zapret2/*) return 0 ;; *) return 1 ;; esac
+	case "$1" in opt/zapret2/*|etc/init.d/zapret2) return 0 ;; *) return 1 ;; esac
 }
 
 if [ "$component_only" -eq 1 ] && [ "$repair" -eq 0 ]; then
 	grep -q ' opt/zapret2/config$' "$state/installed" || die 'Zapret2 is not installed by the mod.'
-	version=$(managed_zapret_version) || exit 1
-	command -v apk >/dev/null && apk_cmd list --installed zapret2 | awk '{print $1}' | grep -Fxq "zapret2-$version" ||
-		die 'The installed Zapret2 is not the supported OpenWrt package.'
+	if [ ! -f "$state/scaffold-owned" ]; then
+		version=$(managed_zapret_version) || exit 1
+		command -v apk >/dev/null && apk_cmd list --installed zapret2 | awk '{print $1}' | grep -Fxq "zapret2-$version" ||
+			die 'The installed Zapret2 is not the supported OpenWrt package.'
+	fi
 fi
 if [ "$repair" -eq 0 ] && { [ "$component_only" -eq 1 ] || [ -f "$state/bootstrap-owned" ]; } &&
 	apk_cmd info -e zapret2 >/dev/null 2>&1; then
@@ -300,12 +263,14 @@ while read -r original patched mode path; do
 	fi
 done < "$state/installed"
 if [ "$component_only" -eq 1 ]; then
-	if [ "$repair" -eq 0 ]; then
+	if [ -f "$state/scaffold-owned" ]; then
+		remove_local_scaffold
+	elif [ "$repair" -eq 0 ]; then
 		remove_bootstrapped_package remove-component
 	else
 		remove_bootstrapped_package
 	fi
-	awk '$4 !~ /^opt\/zapret2\//' "$state/installed" > "$state/installed.next"
+	awk '$4 !~ /^opt\/zapret2\// && $4 != "etc/init.d/zapret2"' "$state/installed" > "$state/installed.next"
 	mv "$state/installed.next" "$state/installed"
 	rm -f "$state/engine.release"
 	echo 'Zapret2 removed. Forkop mod remains installed.'
@@ -318,6 +283,7 @@ if [ -d "$plan" ]; then
 fi
 rmdir "$mod_root/www/luci-static/resources/view/forkop-zapret2" 2>/dev/null || true
 remove_bootstrapped_package
+remove_local_scaffold
 remove_base_deps
 [ "$was_running" -eq 0 ] || reload_forkop
 if grep -q ' usr/lib/forkop/service/state_service\.uc$' "$state/installed"; then

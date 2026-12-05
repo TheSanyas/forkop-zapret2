@@ -19,6 +19,18 @@ engine_arch() {
 	esac
 }
 
+fetch_official_engine() {
+	local archive="$1" tag="$2" digest="$3"
+	if [ -n "${FORKOP_ZAPRET2_ENGINE_ARCHIVE:-}" ]; then
+		cp "$FORKOP_ZAPRET2_ENGINE_ARCHIVE" "$archive"
+	else
+		curl -qfsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 \
+			--max-filesize 33554432 --output "$archive" \
+			"https://github.com/bol-van/zapret2/releases/download/$tag/zapret2-$tag-openwrt-embedded.tar.gz"
+	fi
+	[ "$(sha "$archive")" = "$digest" ] || die 'Official engine archive failed SHA-256 verification.'
+}
+
 engine_latest() {
 	curl -qfsS --proto '=https' --connect-timeout 10 --max-time 25 --max-filesize 1048576 \
 		'https://api.github.com/repos/bol-van/zapret2/releases/latest' | ucode -e '
@@ -63,14 +75,7 @@ engine_apply() (
 	trap recover EXIT
 	trap 'exit 1' INT TERM
 	archive="$private/engine.tar.gz"
-	if [ -n "${FORKOP_ZAPRET2_ENGINE_ARCHIVE:-}" ]; then
-		cp "$FORKOP_ZAPRET2_ENGINE_ARCHIVE" "$archive"
-	else
-		curl -qfsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 \
-			--max-filesize 33554432 --output "$archive" \
-			"https://github.com/bol-van/zapret2/releases/download/$tag/zapret2-$tag-openwrt-embedded.tar.gz"
-	fi
-	[ "$(sha "$archive")" = "$digest" ] || die 'Official engine archive failed SHA-256 verification.'
+	fetch_official_engine "$archive" "$tag" "$digest"
 	folder="zapret2-$tag"
 	tar -xOzf "$archive" "$folder/binaries/linux-$arch/nfqws2" > "$candidate/nfq2/nfqws2"
 	for path in $engine_files; do
@@ -110,9 +115,17 @@ engine_apply() (
 	for path in $engine_files; do
 		rel="opt/zapret2/$path"
 		live="$mod_root/$rel"
-		[ -f "$live" ] && [ ! -L "$live" ] || die "Missing integration file: $rel"
-		mkdir -p "$private/previous/$(dirname "$path")"
-		cp -p "$live" "$private/previous/$path"
+		replacement_mode=keep-mode
+		if [ "$mode" = provision ]; then
+			[ "$(fingerprint "$live")" = absent ] || die "Engine file already exists: $rel"
+			original=absent
+			replacement_mode=644
+			if [ "$path" = nfq2/nfqws2 ]; then replacement_mode=755; fi
+		else
+			[ -f "$live" ] && [ ! -L "$live" ] || die "Missing integration file: $rel"
+			mkdir -p "$private/previous/$(dirname "$path")"
+			cp -p "$live" "$private/previous/$path"
+		fi
 		if [ "$mode" = update ]; then
 			record=$(awk -v path="$rel" '$4==path {print $1, $2}' "$private/installed")
 			read -r original previous <<EOF
@@ -120,7 +133,7 @@ $record
 EOF
 			[ "$(fingerprint "$live")" = "$previous" ] && [ "$(fingerprint "$state/original/$rel")" = "$original" ] ||
 				die "Unexpected modification to $rel."
-		else
+		elif [ "$mode" != provision ]; then
 			! awk -v path="$rel" '$4==path {found=1} END{exit !found}' "$private/installed" ||
 				die "The official engine files are already tracked."
 			source="$live"
@@ -132,7 +145,7 @@ EOF
 			original=$(sha "$source")
 			atomic_copy "$source" "$state/original/$rel" preserve
 		fi
-		printf '%s %s keep-mode %s\n' "$original" "$(sha "$candidate/$path")" "$rel" >> "$private/rows"
+		printf '%s %s %s %s\n' "$original" "$(sha "$candidate/$path")" "$replacement_mode" "$rel" >> "$private/rows"
 	done
 	awk 'NR==FNR { rows[$4]=$0; order[++n]=$4; next } $4 in rows {print rows[$4]; delete rows[$4]; next} {print} END {for(i=1;i<=n;i++) if(order[i] in rows) print rows[order[i]]}' \
 		"$private/rows" "$private/installed" > "$private/next"
@@ -144,7 +157,11 @@ EOF
 	restore_engine() {
 		if [ "$running" -eq 1 ]; then "$control" stop || return 1; fi
 		for restore in $engine_files; do
-			atomic_copy "$private/previous/$restore" "$mod_root/opt/zapret2/$restore" preserve || return 1
+			if [ "$mode" = provision ]; then
+				rm -f "$mod_root/opt/zapret2/$restore" || return 1
+			else
+				atomic_copy "$private/previous/$restore" "$mod_root/opt/zapret2/$restore" preserve || return 1
+			fi
 		done
 		atomic_copy "$private/installed" "$state/installed" preserve || return 1
 		if [ -f "$private/engine.release" ]; then
@@ -161,9 +178,9 @@ EOF
 	fi
 	atomic_copy "$private/next" "$state/installed" 600
 	if [ "$mode" != adopt ]; then
-		for path in $engine_files; do
-			atomic_copy "$candidate/$path" "$mod_root/opt/zapret2/$path" keep-mode
-		done
+		while read -r original patched replacement_mode rel; do
+			atomic_copy "$candidate/${rel#opt/zapret2/}" "$mod_root/$rel" "$replacement_mode"
+		done < "$private/rows"
 	fi
 	start_engine
 	atomic_copy "$private/release" "$state/engine.release" 600
