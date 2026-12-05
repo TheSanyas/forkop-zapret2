@@ -4,7 +4,7 @@ mod_root=${FORKOP_ZAPRET2_TEST_ROOT:-}
 if [ -n "$mod_root" ]; then
 	case "$mod_root" in
 		/tmp/forkop-zapret2-fixture.*) [ -d "$mod_root/etc/config" ] ;;
-		*) echo 'Invalid test root.' >&2; exit 2 ;;
+		*) echo 'Недопустимый путь к тестовой системе.' >&2; exit 2 ;;
 	esac
 fi
 state="$mod_root/root/forkop-zapret2-mod"

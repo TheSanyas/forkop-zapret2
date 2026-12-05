@@ -1,11 +1,11 @@
 #!/bin/sh
 
 check_local_scaffold() {
-	command -v apk >/dev/null || die 'Automatic installation requires OpenWrt with apk.'
-	! apk_cmd info -e zapret2 >/dev/null 2>&1 || die 'A separately installed Zapret2 package must be repaired or removed first.'
-	! apk_cmd info -e "$deps_group" >/dev/null 2>&1 || die 'Previous Zapret2 dependencies are still registered.'
+	command -v apk >/dev/null || die 'Для автоматической установки нужен OpenWrt с пакетным менеджером apk.'
+	! apk_cmd info -e zapret2 >/dev/null 2>&1 || die 'Сначала восстановите или удалите отдельно установленный пакет Zapret2.'
+	! apk_cmd info -e "$deps_group" >/dev/null 2>&1 || die 'В системе осталась группа зависимостей от прошлой установки Zapret2.'
 	for path in /opt/zapret2 /etc/init.d/zapret2 /etc/config/zapret2; do
-		[ "$(fingerprint "$mod_root$path")" = absent ] || die "Found existing Zapret2 files: $path."
+		[ "$(fingerprint "$mod_root$path")" = absent ] || die "От прежней установки Zapret2 остались файлы в $path."
 	done
 }
 
@@ -26,7 +26,7 @@ prepare_local_scaffold() {
 	for command in ip2net mdig; do
 		mkdir "$root/$command"
 		tar -xOzf "$work/upstream.tar.gz" "$folder/binaries/linux-$arch/$command" > "$root/$command/$command"
-		[ -s "$root/$command/$command" ] || die "Missing official $command binary."
+		[ -s "$root/$command/$command" ] || die "В официальном архиве отсутствует файл $command для этой архитектуры."
 		chmod 755 "$root/$command/$command"
 	done
 	chmod 755 "$tree/etc/init.d/zapret2"

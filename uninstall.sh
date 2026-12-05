@@ -7,7 +7,7 @@ mod_root=${FORKOP_ZAPRET2_TEST_ROOT:-}
 if [ -n "$mod_root" ]; then
 	case "$mod_root" in
 		/tmp/forkop-zapret2-fixture.*) [ -d "$mod_root/etc/config" ] ;;
-		*) echo 'Invalid test root.' >&2; exit 2 ;;
+		*) echo 'Недопустимый путь к тестовой системе.' >&2; exit 2 ;;
 	esac
 fi
 state="$mod_root/root/forkop-zapret2-mod"
@@ -78,7 +78,7 @@ managed_zapret_version() {
 	if [ -f "$state/active-zapret2.version" ]; then
 		read -r version digest < "$state/active-zapret2.version"
 		[ "$(fingerprint "$state/active-zapret2.apk")" = "$digest" ] ||
-			die 'The recorded Zapret2 rollback package does not match.'
+			die 'Контрольная сумма APK из резервной копии не совпала.'
 		printf '%s\n' "$version"
 	else
 		printf '%s\n' "$zapret_version"
@@ -92,10 +92,10 @@ remove_bootstrapped_package() {
 	if apk_cmd info -e zapret2 >/dev/null 2>&1; then
 		version=$(managed_zapret_version) || exit 1
 		apk_cmd list --installed zapret2 | awk '{print $1}' | grep -Fxq "zapret2-$version" ||
-			die 'Zapret2 was replaced after installation; leaving the package untouched.'
+			die 'Пакет Zapret2 был заменён после установки мода. Удаление остановлено.'
 		apk_cmd --no-scripts del zapret2
 		if apk_cmd info -e zapret2 >/dev/null 2>&1; then
-			die 'Another package still requires Zapret2; leaving its dependencies installed.'
+			die 'Zapret2 нужен другому пакету. Группа зависимостей сохранена.'
 		fi
 	fi
 	if [ "$owned" -eq 1 ] && apk_cmd info -e "$deps_group" >/dev/null 2>&1; then
@@ -120,23 +120,26 @@ case "${1:-}" in
 	--repair-install) repair=1 ;;
 	--zapret2-only) repair=0; component_only=1 ;;
 	--repair-zapret2) repair=1; component_only=1 ;;
-	*) die 'Usage: sh uninstall.sh' ;;
+	*) die 'Команда удаления: sh uninstall.sh' ;;
 esac
 
-legacy_uninstall() {
-	die 'Use the rollback script saved with this installation.'
+missing_installation_record() {
+	if [ -n "$mod_root" ] || [ ! -f /usr/libexec/forkop-zapret2-control ]; then
+		echo 'Мод Forkop не установлен.'
+		return 0
+	fi
+	die 'Не найдена резервная копия этой установки. Для ранней сборки используйте её собственный сценарий отката.'
 }
 
-
 if [ -z "$mod_root" ]; then
-	[ "$(id -u)" = 0 ] || die 'Run on OpenWrt as root.'
+	[ "$(id -u)" = 0 ] || die 'Запустите команду от имени root на роутере с OpenWrt.'
 	if [ -z "${FORKOP_ZAPRET2_LOCK_HELD:-}" ]; then
 		mkdir -p /var/run/forkop-mod-operation
 		exec 9>/var/run/forkop-mod-operation/lock
-		flock -n 9 || die 'Another mod operation is running.'
+		flock -n 9 || die 'Мод уже выполняет другую операцию. Дождитесь её завершения.'
 	fi
-	[ -z "$(uci changes forkop)" ] || die 'Apply or discard pending Forkop changes first.'
-	[ -z "$(uci changes zapret2)" ] || die 'Apply or discard pending Zapret2 changes first.'
+	[ -z "$(uci changes forkop)" ] || die 'Сначала примените или отмените изменения в Forkop.'
+	[ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените изменения в Zapret2.'
 fi
 
 forkop_uci() {
@@ -167,10 +170,10 @@ if [ ! -s "$state/installed" ]; then
 		remove_local_scaffold
 		remove_base_deps
 		mv "$state" "$state.removed.$(date +%Y%m%d-%H%M%S).$$"
-		echo 'Incomplete Zapret2 package installation removed.'
+		echo 'Файлы незавершённой установки Zapret2 удалены.'
 		exit 0
 	fi
-	legacy_uninstall
+	missing_installation_record
 	exit 0
 fi
 
@@ -180,20 +183,20 @@ selected_path() {
 }
 
 if [ "$component_only" -eq 1 ] && [ "$repair" -eq 0 ]; then
-	grep -q ' opt/zapret2/config$' "$state/installed" || die 'Zapret2 is not installed by the mod.'
+	grep -q ' opt/zapret2/config$' "$state/installed" || die 'Zapret2 не установлен через этот мод.'
 	if [ ! -f "$state/scaffold-owned" ]; then
 		version=$(managed_zapret_version) || exit 1
 		command -v apk >/dev/null && apk_cmd list --installed zapret2 | awk '{print $1}' | grep -Fxq "zapret2-$version" ||
-			die 'The installed Zapret2 is not the supported OpenWrt package.'
+			die 'Установленная версия пакета Zapret2 не поддерживается.'
 	fi
 fi
 if [ "$repair" -eq 0 ] && { [ "$component_only" -eq 1 ] || [ -f "$state/bootstrap-owned" ]; } &&
 	apk_cmd info -e zapret2 >/dev/null 2>&1; then
 	version=$(managed_zapret_version) || exit 1
 	apk_cmd list --installed zapret2 | awk '{print $1}' | grep -Fxq "zapret2-$version" ||
-		die 'The installed Zapret2 package has changed.'
+		die 'Пакет Zapret2 изменился после установки.'
 	dependents=$(apk_cmd info --rdepends zapret2 | sed '1d; /^[[:space:]]*$/d')
-	[ -z "$dependents" ] || die 'Another package requires Zapret2.'
+	[ -z "$dependents" ] || die 'Zapret2 нужен другому установленному пакету.'
 	apk_cmd --simulate --no-scripts del zapret2 >/dev/null
 fi
 
@@ -204,15 +207,15 @@ while read -r original patched mode path; do
 	target="$mod_root/$path"
 	current=$(fingerprint "$target")
 	if [ "$current" != "$original" ] && [ "$current" != "$patched" ]; then
-		echo "Modified since installation: /$path" >&2
+		echo "Файл изменился после установки: /$path" >&2
 		conflicts=$((conflicts + 1))
 	fi
 	if [ "$original" != absent ]; then
 		[ "$(fingerprint "$state/original/$path")" = "$original" ] ||
-			die "Backup missing or damaged: /$path"
+			die "Резервная копия файла /$path отсутствует или повреждена."
 	fi
 done < "$state/installed"
-[ "$conflicts" -eq 0 ] || die "No changes made. Keep $state and inspect the files listed above."
+[ "$conflicts" -eq 0 ] || die "Удаление остановлено. Сохраните $state и проверьте перечисленные файлы."
 
 if [ "$component_only" -eq 0 ] && [ -z "$mod_root" ] && grep -q ' etc/init.d/forkop-xray-groups$' "$state/installed" &&
 	[ -x /etc/init.d/forkop-xray-groups ]; then
@@ -236,19 +239,19 @@ if [ "$repair" -eq 0 ]; then
 			done
 		} | forkop_uci batch || ! forkop_uci commit forkop; then
 			forkop_uci revert forkop
-			die 'Could not migrate Zapret2 sections.'
+			die 'Не удалось перевести секции Zapret2 в режим Connection.'
 		fi
 		if [ "$was_running" -eq 1 ] && ! reload_forkop; then
 			atomic_copy "$config_snapshot" "$mod_root/etc/config/forkop" preserve
 			reload_forkop || true
-			die 'Forkop did not apply the section changes.'
+			die 'Forkop не смог применить изменения секций.'
 		fi
 	fi
 fi
 
 if [ -z "$mod_root" ] && grep -q ' opt/zapret2/config$' "$state/installed" && pidof nfqws2 >/dev/null; then
 	/etc/init.d/zapret2 stop
-	! pidof nfqws2 >/dev/null || die 'Zapret2 is still running.'
+	! pidof nfqws2 >/dev/null || die 'Не удалось остановить службу Zapret2.'
 fi
 
 while read -r original patched mode path; do
@@ -273,7 +276,7 @@ if [ "$component_only" -eq 1 ]; then
 	awk '$4 !~ /^opt\/zapret2\// && $4 != "etc/init.d/zapret2"' "$state/installed" > "$state/installed.next"
 	mv "$state/installed.next" "$state/installed"
 	rm -f "$state/engine.release"
-	echo 'Zapret2 removed. Forkop mod remains installed.'
+	echo 'Zapret2 удалён. Мод Forkop остаётся установленным.'
 	exit 0
 fi
 plan="$mod_root/var/run/forkop-zapret2-profiles"
@@ -296,4 +299,4 @@ if [ "${FORKOP_ZAPRET2_DEFER_RPC_RELOAD:-}" = 1 ]; then
 else
 	reload_luci
 fi
-echo "Mod removed. Original files and configuration copies: $archive"
+echo "Мод удалён. Копии исходных файлов и настроек сохранены в $archive"

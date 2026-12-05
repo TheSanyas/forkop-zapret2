@@ -28,7 +28,7 @@ fetch_official_engine() {
 			--max-filesize 33554432 --output "$archive" \
 			"https://github.com/bol-van/zapret2/releases/download/$tag/zapret2-$tag-openwrt-embedded.tar.gz"
 	fi
-	[ "$(sha "$archive")" = "$digest" ] || die 'Official engine archive failed SHA-256 verification.'
+	[ "$(sha "$archive")" = "$digest" ] || die 'Контрольная сумма SHA-256 архива Zapret2 не совпала.'
 }
 
 engine_latest() {
@@ -55,8 +55,8 @@ engine_apply() (
 	tag=$2
 	digest=$3
 	baseline=${4:-}
-	[ "$(id -u)" -eq 0 ] || die 'Run on OpenWrt as root.'
-	arch=$(engine_arch) || die 'No official nfqws2 binary mapping for this architecture.'
+	[ "$(id -u)" -eq 0 ] || die 'Запустите команду от имени root на роутере с OpenWrt.'
+	arch=$(engine_arch) || die 'Для архитектуры этого роутера нет подходящей сборки nfqws2.'
 	work=$(mktemp -d /tmp/forkop-engine.XXXXXX)
 	private="$work/private"
 	candidate="$work/opt/zapret2"
@@ -67,7 +67,7 @@ engine_apply() (
 		result=$?
 		trap - EXIT
 		if [ "$result" -ne 0 ] && [ "$changed" -eq 1 ]; then
-			restore_engine || { echo "Manual recovery files: $work" >&2; exit "$result"; }
+			restore_engine || { echo "Файлы для ручного восстановления находятся в $work." >&2; exit "$result"; }
 		fi
 		rm -rf -- "$work"
 		exit "$result"
@@ -86,14 +86,14 @@ engine_apply() (
 				chmod 644 "$candidate/$path"
 				;;
 		esac
-		[ -s "$candidate/$path" ] || die "Missing official file: $path"
+		[ -s "$candidate/$path" ] || die "В официальном архиве отсутствует файл $path."
 	done
 	chmod 755 "$candidate/nfq2/nfqws2"
 	chmod 711 "$work"
 	chmod 755 "$work/opt" "$candidate" "$candidate/nfq2" "$candidate/lua"
 	case "$("$candidate/nfq2/nfqws2" --version)" in
 		*"version $tag "*) ;;
-		*) die "Official binary did not identify itself as $tag." ;;
+		*) die "Версия скачанного nfqws2 не совпадает с $tag." ;;
 	esac
 	ucode -L "$mod_root/usr/lib/forkop" -e '
 		let strategy = require("singbox.zapret2");
@@ -106,7 +106,7 @@ engine_apply() (
 			for (let name in keys(profiles)) {
 				let args = map(strategy.argv(profiles[name]), (arg) => replace(arg, /\/opt\/zapret2\//g, ARGV[1] + "/opt/zapret2/"));
 				if (exec.run([ARGV[1] + "/opt/zapret2/nfq2/nfqws2", "--dry-run", ...args]) != 0)
-					die("This official version rejected a Forkop Zapret2 strategy.");
+					die("Эта версия Zapret2 не поддерживает одну из настроенных стратегий Forkop.");
 			}
 	' "$mod_root" "$work"
 	cp -p "$state/installed" "$private/installed"
@@ -117,12 +117,12 @@ engine_apply() (
 		live="$mod_root/$rel"
 		replacement_mode=keep-mode
 		if [ "$mode" = provision ]; then
-			[ "$(fingerprint "$live")" = absent ] || die "Engine file already exists: $rel"
+			[ "$(fingerprint "$live")" = absent ] || die "Файл движка уже существует: $rel."
 			original=absent
 			replacement_mode=644
 			if [ "$path" = nfq2/nfqws2 ]; then replacement_mode=755; fi
 		else
-			[ -f "$live" ] && [ ! -L "$live" ] || die "Missing integration file: $rel"
+			[ -f "$live" ] && [ ! -L "$live" ] || die "Отсутствует файл интеграции $rel."
 			mkdir -p "$private/previous/$(dirname "$path")"
 			cp -p "$live" "$private/previous/$path"
 		fi
@@ -132,16 +132,16 @@ engine_apply() (
 $record
 EOF
 			[ "$(fingerprint "$live")" = "$previous" ] && [ "$(fingerprint "$state/original/$rel")" = "$original" ] ||
-				die "Unexpected modification to $rel."
+				die "Файл $rel изменился после установки."
 		elif [ "$mode" != provision ]; then
 			! awk -v path="$rel" '$4==path {found=1} END{exit !found}' "$private/installed" ||
-				die "The official engine files are already tracked."
+				die "Файлы движка уже зарегистрированы в этой установке."
 			source="$live"
 			if [ "$mode" = adopt ]; then
-				cmp -s "$live" "$candidate/$path" || die "The running binary or Lua is not the verified official release."
+				cmp -s "$live" "$candidate/$path" || die "Бинарник или Lua-файлы отличаются от проверенного официального релиза."
 				source="$baseline/files/$rel"
 			fi
-			[ -f "$source" ] && [ ! -L "$source" ] || die "Missing original file: $rel"
+			[ -f "$source" ] && [ ! -L "$source" ] || die "Исходный файл $rel отсутствует в резервной копии."
 			original=$(sha "$source")
 			atomic_copy "$source" "$state/original/$rel" preserve
 		fi
@@ -189,22 +189,22 @@ EOF
 )
 
 engine_update() {
-	[ -s "$state/engine.release" ] || die 'The official Zapret2 engine is not installed.'
+	[ -s "$state/engine.release" ] || die 'Официальный движок Zapret2 не установлен.'
 	read -r current current_digest < "$state/engine.release"
 	for path in $engine_files; do
 		expected=$(awk -v path="opt/zapret2/$path" '$4==path {print $2}' "$state/installed")
 		[ "$(fingerprint "$mod_root/opt/zapret2/$path")" = "$expected" ] ||
-			die "The managed engine file has changed: $path."
+			die "Файл движка $path изменился после установки."
 	done
-	choice=$(engine_latest) || die 'Could not verify the latest stable bol-van release.'
+	choice=$(engine_latest) || die 'Не удалось проверить последний стабильный релиз bol-van.'
 	read -r latest digest <<EOF
 $choice
 EOF
 	if [ "$latest" = "$current" ]; then
-		[ "$digest" = "$current_digest" ] || die 'The checksum of the installed release tag changed upstream.'
+		[ "$digest" = "$current_digest" ] || die 'Издатель изменил контрольную сумму уже установленного релиза.'
 		echo "Уже установлен последний стабильный Zapret2 bol-van ($current)."
 	else
-		[ "$(apk version -t "${current#v}" "${latest#v}")" = '<' ] || die 'The latest stable release would downgrade the engine.'
+		[ "$(apk version -t "${current#v}" "${latest#v}")" = '<' ] || die 'Последний стабильный релиз старее установленной версии.'
 		engine_apply update "$latest" "$digest"
 	fi
 }

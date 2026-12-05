@@ -18,28 +18,28 @@ for arg in "$@"; do
 		--without-zapret2) with_zapret=no ;;
 		--zapret2-only) component_only=1; with_zapret=yes ;;
 		--update-zapret2) update_only=1 ;;
-		*) die 'Usage: sh install.sh [--check] [--with-zapret2|--without-zapret2]' ;;
+		*) die 'Команда установки: sh install.sh [--check] [--with-zapret2|--without-zapret2]' ;;
 	esac
 done
 if [ -z "$mod_root" ] && [ "$check_only" -eq 0 ] && [ -z "${FORKOP_ZAPRET2_LOCK_HELD:-}" ]; then
 	mkdir -p /var/run/forkop-mod-operation
 	exec 9>/var/run/forkop-mod-operation/lock
-	flock -n 9 || die 'Another mod operation is running.'
+	flock -n 9 || die 'Мод уже выполняет другую операцию. Дождитесь её завершения.'
 	export FORKOP_ZAPRET2_LOCK_HELD=1
 fi
 if [ "$update_only" -eq 1 ]; then
-	[ "$#" -eq 1 ] || die 'Use --update-zapret2 by itself.'
+	[ "$#" -eq 1 ] || die 'Запустите --update-zapret2 без других флагов.'
 	if [ -z "$mod_root" ]; then
-		[ -z "$(uci changes forkop)" ] && [ -z "$(uci changes zapret2)" ] || die 'Apply pending changes first.'
+		[ -z "$(uci changes forkop)" ] && [ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените отложенные изменения.'
 	fi
 	engine_update
 	exit 0
 fi
 if [ "$component_only" -eq 1 ]; then
-	[ "$with_zapret" = yes ] && [ -s "$state/installed" ] || die 'Install the Forkop mod first.'
-	! grep -q ' opt/zapret2/config$' "$state/installed" || die 'Zapret2 is already enabled in the mod.'
+	[ "$with_zapret" = yes ] && [ -s "$state/installed" ] || die 'Сначала установите мод Forkop.'
+	! grep -q ' opt/zapret2/config$' "$state/installed" || die 'Zapret2 уже установлен в составе мода.'
 else
-	[ ! -e "$state" ] && [ ! -L "$state" ] || die "An installation or backup already exists at $state."
+	[ ! -e "$state" ] && [ ! -L "$state" ] || die "В $state уже есть файлы прежней установки или резервная копия."
 fi
 if [ "$with_zapret" = ask ] && [ "$check_only" -eq 0 ] && [ -t 0 ]; then
 	printf 'Установить компонент Zapret2? [Д/н] '
@@ -47,17 +47,17 @@ if [ "$with_zapret" = ask ] && [ "$check_only" -eq 0 ] && [ -t 0 ]; then
 	case "$answer" in
 		''|y|Y|yes|YES|д|Д|да|Да) with_zapret=yes ;;
 		n|N|no|NO|н|Н|нет|Нет) with_zapret=no ;;
-		*) die 'Choose --with-zapret2 or --without-zapret2.' ;;
+		*) die 'Укажите --with-zapret2 или --without-zapret2.' ;;
 	esac
 fi
 [ "$with_zapret" != ask ] || with_zapret=yes
 if [ -z "$mod_root" ]; then
-	[ "$(id -u)" = 0 ] || die 'Run on OpenWrt as root.'
-	[ -x /etc/init.d/forkop ] || die 'Install stock Forkop 2.0.0 first.'
-	[ -z "$(uci changes forkop)" ] || die 'Apply or discard pending Forkop changes first.'
-	[ -z "$(uci changes zapret2)" ] || die 'Apply or discard pending Zapret2 changes first.'
+	[ "$(id -u)" = 0 ] || die 'Запустите команду от имени root на роутере с OpenWrt.'
+	[ -x /etc/init.d/forkop ] || die 'Сначала установите штатный Forkop 2.0.0.'
+	[ -z "$(uci changes forkop)" ] || die 'Сначала примените или отмените изменения в Forkop.'
+	[ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените изменения в Zapret2.'
 	if [ "$with_zapret" = yes ] && { pidof nfqws2 >/dev/null || { [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 enabled; }; }; then
-		die 'Stop Zapret2 and turn off its independent autostart before installing this mod.'
+		die 'Перед установкой остановите Zapret2 и отключите его отдельный автозапуск.'
 	fi
 fi
 config="$mod_root/opt/zapret2/config"
@@ -69,11 +69,11 @@ elif [ ! -f "$config" ]; then
 	check_local_scaffold
 elif [ -z "$mod_root" ]; then
 	[ -x /etc/init.d/zapret2 ] && [ -x /opt/zapret2/nfq2/nfqws2 ] ||
-		die 'Zapret2 is incomplete; restore its package before installing the mod.'
+		die 'Часть файлов Zapret2 отсутствует. Восстановите прежний пакет перед установкой мода.'
 fi
 
 cd "$base"
-sha256sum -c payload.sha256 >/dev/null || die 'Payload verification failed.'
+sha256sum -c payload.sha256 >/dev/null || die 'Контрольные суммы файлов мода не совпали.'
 selected_path() {
 	case "$1" in
 		opt/zapret2/*) [ "$with_zapret" = yes ] ;;
@@ -87,20 +87,20 @@ check_stock() {
 		case "$path:$pending" in opt/zapret2/*:1) continue ;; esac
 		current=$(fingerprint "$mod_root/$path")
 		[ "$expected" = "$current" ] ||
-			die "Incompatible or already modified file: /$path. Expected stock Forkop 2.0.0 / Zapret2 $zapret_version."
+			die "Файл /$path уже изменён или поставлен с другой версией. Нужен исходный файл Forkop 2.0.0 или Zapret2 $zapret_version."
 	done < files.manifest
 	if [ "$with_zapret" = yes ] && [ "$pending" -eq 0 ]; then
-		[ -f "$config" ] && [ ! -L "$config" ] || die 'Zapret2 config file is missing.'
+		[ -f "$config" ] && [ ! -L "$config" ] || die 'Файл настроек Zapret2 отсутствует.'
 		for key in FWTYPE POSTNAT FLOWOFFLOAD INIT_APPLY_FW DISABLE_IPV4 DISABLE_IPV6 NFQWS2_ENABLE DISABLE_CUSTOM FILTER_MARK FILTER_TTL_EXPIRED_ICMP; do
-			[ "$(grep -c "^$key=" "$config")" -eq 1 ] || die "Unsupported Zapret2 config format ($key)."
+			[ "$(grep -c "^$key=" "$config")" -eq 1 ] || die "Формат настройки Zapret2 $key не поддерживается."
 		done
 	fi
 }
 check_stock "$fresh"
-if [ "$with_zapret" = yes ]; then engine_arch >/dev/null || die 'No official nfqws2 binary mapping for this architecture.'; fi
+if [ "$with_zapret" = yes ]; then engine_arch >/dev/null || die 'Для архитектуры этого роутера нет подходящей сборки nfqws2.'; fi
 if [ "$check_only" -eq 1 ]; then
-	echo 'Compatible stock files and verified payload.'
-	[ "$with_zapret" = no ] || echo "Will install the official Zapret2 bol-van $engine_tag."
+	echo 'Исходные файлы совместимы. Контрольные суммы мода совпали.'
+	[ "$with_zapret" = no ] || echo "Будет установлен Zapret2 $engine_tag от bol-van."
 	exit 0
 fi
 
@@ -123,10 +123,10 @@ rollback_failure() {
 	local rc=$?
 	trap - EXIT
 	if [ "$rc" -ne 0 ]; then
-		echo 'Installation failed. Restoring the previous files and packages.' >&2
+		echo 'Установка прервалась. Восстанавливаем прежние файлы и пакеты.' >&2
 		repair=--repair-install
 		[ "$component_only" -eq 0 ] || repair=--repair-zapret2
-		sh "$state/uninstall.sh" "$repair" || echo "Recovery data is in $state." >&2
+		sh "$state/uninstall.sh" "$repair" || echo "Данные для восстановления сохранены в $state." >&2
 	fi
 	exit "$rc"
 }
@@ -135,7 +135,7 @@ trap rollback_failure EXIT
 if [ "$component_only" -eq 0 ] && command -v apk >/dev/null &&
 	{ apk_cmd info -e curl >/dev/null 2>&1 || [ ! -x "$mod_root/usr/bin/curl" ]; }; then
 	base_deps=forkop-zapret2-mod-base-deps
-	! apk_cmd info -e "$base_deps" >/dev/null 2>&1 || die "Previous dependency transaction still exists: $base_deps."
+	! apk_cmd info -e "$base_deps" >/dev/null 2>&1 || die "Осталась группа зависимостей прошлой установки: $base_deps."
 	printf '%s\n' "$base_deps" > "$state/base-deps-owned"
 	apk_cmd add --force-non-repository --virtual "$base_deps" curl unzip
 fi
@@ -208,7 +208,7 @@ fi
 if [ "$component_only" -eq 1 ]; then
 	[ "$was_running" -eq 0 ] || reload_forkop
 	trap - EXIT
-	echo 'Zapret2 installed.'
+	echo 'Zapret2 установлен.'
 	exit 0
 fi
 [ "$was_running" -eq 0 ] || reload_forkop
@@ -220,4 +220,4 @@ if [ -z "$mod_root" ]; then
 fi
 printf '%s\n' "$mod_release" > "$state/release"
 trap - EXIT
-echo "Installed. To uninstall: sh $state/uninstall.sh"
+echo "Мод установлен. Команда удаления: sh $state/uninstall.sh"
