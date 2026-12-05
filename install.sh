@@ -108,5 +108,9 @@ done < "$state/installed"
 [ "$was_running" -eq 0 ] || reload_forkop
 restart_forkop_state
 reload_luci
+if [ -z "$mod_root" ]; then
+	/etc/init.d/forkop-xray-groups enable
+	/etc/init.d/forkop-xray-groups start
+fi
 trap - EXIT
 echo "Installed. To uninstall: sh $state/uninstall.sh"

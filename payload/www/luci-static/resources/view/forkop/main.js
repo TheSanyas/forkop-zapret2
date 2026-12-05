@@ -2764,6 +2764,39 @@ function buildFallbackInfo({
     outbounds
   };
 }
+function orderSubscriptionProfiles(selectorCodes, proxyByCode, subscriptionTags) {
+  const codes = uniqueCodes(selectorCodes);
+  const profiles = new Map();
+  const blocks = new Map();
+  const ordinaryCodes = new Set();
+  for (const subscription of subscriptionTags) {
+    const prefix = `${subscription.runtimeTag}/`;
+    const membersPrefix = `${subscription.runtimeTag}/Xray members/`;
+    const replacements = [];
+    for (const code of codes) {
+      if (!code.startsWith(prefix) || subscription.outboundCodes.has(code)) continue;
+      const proxy = proxyByCode.get(code)?.value;
+      if (proxy?.type?.toLowerCase() !== "fallback") continue;
+      const member = (proxy.all || []).find((name) => name.startsWith(membersPrefix));
+      const position = member?.match(/ \[Xray member (\d+)\.\d+\]$/);
+      if (!position) continue;
+      profiles.set(code, { subscription, displayName: code.slice(prefix.length) });
+      replacements.push({ code, position: Number(position[1]) });
+    }
+    if (!replacements.length) continue;
+    const ordinary = codes.filter((code) => subscription.outboundCodes.has(code));
+    const merged = [...ordinary];
+    for (const { code, position } of replacements.sort((a, b) => a.position - b.position)) {
+      merged.splice(position, 0, code);
+    }
+    ordinary.forEach((code) => ordinaryCodes.add(code));
+    blocks.set(ordinary[0] || replacements[0].code, merged);
+  }
+  const ordered = codes.flatMap((code) =>
+    blocks.get(code) || (profiles.has(code) || ordinaryCodes.has(code) ? [] : [code])
+  );
+  return { ordered, profiles };
+}
 function buildProxyGroupOutbounds(section2, proxies, subscriptionTags) {
   const sectionDisplayName = getDisplayName(section2);
   const exportableProviderTags = subscriptionTags.map(
@@ -2779,10 +2812,30 @@ function buildProxyGroupOutbounds(section2, proxies, subscriptionTags) {
     getFallbackConfigs(section2).map((config) => [config.code, config])
   );
   const manualLinkByCode = buildManualLinkByCode(section2, selectorCodes);
-  const outbounds = uniqueCodes(selectorCodes).flatMap((code) => {
+  const { ordered, profiles } = orderSubscriptionProfiles(selectorCodes, proxyByCode, subscriptionTags);
+  const memberSubscriptionTags = subscriptionTags.map((subscription) => ({
+    ...subscription,
+    outboundCodes: new Set([
+      ...subscription.outboundCodes,
+      ...Array.from(profiles).filter(([, profile]) => profile.subscription === subscription).map(([code]) => code)
+    ])
+  }));
+  const outbounds = ordered.flatMap((code) => {
     const item = proxyByCode.get(code);
     const urlTestConfig = urlTestConfigByCode.get(code);
-    const fallbackConfig = fallbackConfigByCode.get(code);
+    const profile = profiles.get(code);
+    const fallbackConfig = fallbackConfigByCode.get(code) || (profile ? {
+      code,
+      displayName: profile.displayName,
+      levels: [],
+      healthCheckUrl: FALLBACK_DEFAULTS.health_check_url,
+      healthCheckInterval: FALLBACK_DEFAULTS.health_check_interval,
+      healthCheckTimeout: FALLBACK_DEFAULTS.health_check_timeout,
+      attemptTimeout: FALLBACK_DEFAULTS.attempt_timeout,
+      expectedStatus: "204",
+      idleTimeout: FALLBACK_DEFAULTS.idle_timeout,
+      interruptExistConnections: false
+    } : void 0);
     if (!item) {
       return [];
     }
@@ -2809,14 +2862,14 @@ function buildProxyGroupOutbounds(section2, proxies, subscriptionTags) {
       entry: item,
       proxyByCode,
       sectionDisplayName,
-      subscriptionTags
+      subscriptionTags: memberSubscriptionTags
     }) : void 0;
     const fallbackInfo = fallbackConfig ? buildFallbackInfo({
       config: fallbackConfig,
       entry: item,
       proxyByCode,
       sectionDisplayName,
-      subscriptionTags
+      subscriptionTags: memberSubscriptionTags
     }) : void 0;
     const groupInfo = urlTestInfo || fallbackInfo;
     const selectedGroupMember = groupInfo?.outbounds.find(
@@ -2826,7 +2879,7 @@ function buildProxyGroupOutbounds(section2, proxies, subscriptionTags) {
       {
         code,
         displayName,
-        subscriptionTag: fallbackConfig || urlTestConfig ? void 0 : presentation.subscriptionTag,
+        subscriptionTag: profile?.subscription.displayTag ?? (fallbackConfig || urlTestConfig ? void 0 : presentation.subscriptionTag),
         latency: selectedGroupMember?.latency || item.value.history?.[0]?.delay || 0,
         type: fallbackConfig ? "Fallback" : getOutboundDisplayType(item) || "URLTest",
         selected: selector?.value?.now === code,

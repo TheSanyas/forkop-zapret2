@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+USE_PROCD=1
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /bin/sh -c '\
+        trap "kill \"\$child\" 2>/dev/null; wait \"\$child\"; exit 0" TERM INT; \
+        while :; do
+            /usr/libexec/forkop-xray-groups & child=$!; wait "$child"
+            sleep 60 & child=$!; wait "$child"
+        done'
+    procd_set_param respawn
+    procd_close_instance
+}

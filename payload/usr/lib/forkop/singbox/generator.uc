@@ -8,6 +8,7 @@ let runtime_rulesets = require("singbox.rulesets");
 let runtime_servers = require("singbox.servers");
 let runtime_tailscale = require("singbox.tailscale");
 let subscription_headers_module = require("singbox.subscription_headers");
+let xray_groups = require("singbox.xray_groups");
 let runtime_urltest = require("singbox.urltest");
 let connections = require("config.connections");
 let zapret2 = require("singbox.zapret2");
@@ -557,7 +558,7 @@ function subscription_override_options(subscription) {
     return result;
 }
 
-function add_subscription_provider(config, section, subscription) {
+function subscription_provider(section, subscription) {
     let tag_name = child_outbound_tag(section, connections.subscription_tag(subscription));
     let source = connections.subscription_source(subscription);
     let source_type = connections.subscription_source_type(source);
@@ -581,8 +582,34 @@ function add_subscription_provider(config, section, subscription) {
     let override = subscription_override_options(subscription);
     if (length(keys(override)) > 0)
         provider.override = override;
+    return provider;
+}
+
+function add_subscription_provider(config, section, subscription) {
+    let provider = subscription_provider(section, subscription);
+    let tag_name = provider.tag;
+    let ref = { tag: tag_name, provider, groups: [] };
+    let cached = xray_groups.eligible(provider) ? xray_groups.read_cache(provider) : null;
+    if (cached != null)
+        provider.url = cached.chosen;
     push(config.providers, provider);
-    return { tag: tag_name };
+    ref.first = cached?.first;
+    if (length(cached?.groups ?? []) > 0) {
+        let members_tag = tag_name + "/Xray members";
+        push(config.providers, { type: "local", tag: members_tag, path: cached.path });
+        for (let group in cached.groups)
+            push(ref.groups, { name: group.name, protocol: group.protocol, outbound: {
+                type: "fallback",
+                tag: tag_name + "/" + group.name,
+                groups: [{ providers: [ members_tag ], include: "^" + regex_escape(group.prefix) + "[0-9]+\\]$" }],
+                url: "https://www.gstatic.com/generate_204",
+                interval: "5m",
+                timeout: "5s",
+                attempt_timeout: "5s",
+                expected_status: "204"
+            } });
+    }
+    return ref;
 }
 
 function add_subscription_providers(config, section) {
@@ -630,24 +657,26 @@ function object_keys_set(values) {
     return result;
 }
 
-function tag_display_name(tag, section) {
+function tag_display_name(tag, section, provider_names) {
+    if (provider_names?.[tag] != null)
+        return provider_names[tag];
     tag = as_string(tag);
     let prefix = connections.section_display_name(section) + "/";
     return substr(tag, 0, length(prefix)) == prefix ? substr(tag, length(prefix)) : tag;
 }
 
-function regex_match_set(tags, section, regexes) {
+function regex_match_set(tags, section, regexes, provider_names) {
     let names = {};
     for (let tag in array_or_empty(tags))
-        names[tag] = tag_display_name(tag, section);
+        names[tag] = tag_display_name(tag, section, provider_names);
     let pattern = trim(as_string(regexes));
     return object_keys_set(runtime_urltest.regex_matching_tag_array(
         tags, names, pattern == "" ? [] : [ pattern ]
     ));
 }
 
-function tag_name_filter_matches(tag, section, name_filter, regex_set) {
-    let name = trim(tag_display_name(tag, section));
+function tag_name_filter_matches(tag, section, name_filter, regex_set, provider_names) {
+    let name = trim(tag_display_name(tag, section, provider_names));
     for (let selected in array_or_empty(name_filter))
         if (trim(as_string(selected)) == name)
             return true;
@@ -707,12 +736,12 @@ function urltest_all_candidate_outbounds(urltest_candidate_tags) {
     return unique_string_array(urltest_candidate_tags);
 }
 
-function urltest_matching_candidate_outbounds(urltest_candidate_tags, section, name_filter, regexes) {
-    let regex_set = regex_match_set(urltest_candidate_tags, section, regexes);
+function urltest_matching_candidate_outbounds(urltest_candidate_tags, section, name_filter, regexes, provider_names) {
+    let regex_set = regex_match_set(urltest_candidate_tags, section, regexes, provider_names);
     let result = [];
 
     for (let tag in array_or_empty(urltest_candidate_tags)) {
-        if (tag_name_filter_matches(tag, section, name_filter, regex_set))
+        if (tag_name_filter_matches(tag, section, name_filter, regex_set, provider_names))
             push(result, tag);
     }
 
@@ -731,7 +760,7 @@ function urltest_exclude_outbounds(all_outbounds, excluded_outbounds) {
 
 function filter_candidate_outbounds(mode, section, urltest_candidate_tags,
     include_names, include_regex,
-    exclude_names, exclude_regex) {
+    exclude_names, exclude_regex, provider_names) {
     let all_outbounds = urltest_all_candidate_outbounds(urltest_candidate_tags);
     if (mode == "all")
         return all_outbounds;
@@ -740,19 +769,19 @@ function filter_candidate_outbounds(mode, section, urltest_candidate_tags,
         urltest_candidate_tags,
         section,
         include_names,
-        include_regex
+        include_regex, provider_names
     );
     let exclude_outbounds = urltest_matching_candidate_outbounds(
         urltest_candidate_tags,
         section,
         exclude_names,
-        exclude_regex
+        exclude_regex, provider_names
     );
     let matched = mode == "include" ? include_outbounds : all_outbounds;
     return urltest_exclude_outbounds(matched, exclude_outbounds);
 }
 
-function urltest_filtered_outbounds(section, urltest_id, urltest_candidate_tags, candidate_types) {
+function urltest_filtered_outbounds(section, urltest_id, urltest_candidate_tags, candidate_types, provider_names) {
     let mode = connections.urltest_filter_mode(section, urltest_id);
     return filter_candidate_outbounds(
         mode,
@@ -762,11 +791,11 @@ function urltest_filtered_outbounds(section, urltest_id, urltest_candidate_tags,
         connections.urltest_include_outbounds(section, urltest_id),
         connections.urltest_include_regex(section, urltest_id),
         connections.urltest_exclude_outbounds(section, urltest_id),
-        connections.urltest_exclude_regex(section, urltest_id)
+        connections.urltest_exclude_regex(section, urltest_id), provider_names
     );
 }
 
-function fallback_level_filtered_outbounds(section, group_id, level_id, urltest_candidate_tags, candidate_types) {
+function fallback_level_filtered_outbounds(section, group_id, level_id, urltest_candidate_tags, candidate_types, provider_names) {
     let mode = connections.fallback_level_mode(group_id, level_id);
     if (mode == "direct")
         return [ runtime_constants.DIRECT_OUTBOUND_TAG ];
@@ -779,17 +808,17 @@ function fallback_level_filtered_outbounds(section, group_id, level_id, urltest_
         connections.fallback_level_include_outbounds(group_id, level_id),
         connections.fallback_level_include_regex(group_id, level_id),
         connections.fallback_level_exclude_outbounds(group_id, level_id),
-        connections.fallback_level_exclude_regex(group_id, level_id)
+        connections.fallback_level_exclude_regex(group_id, level_id), provider_names
     );
 }
 
-function fallback_levels_with_outbounds(section, group_id, urltest_candidate_tags, candidate_types) {
+function fallback_levels_with_outbounds(section, group_id, urltest_candidate_tags, candidate_types, provider_names) {
     let result = [];
     let assigned = {};
 
     for (let level_id in connections.fallback_levels(group_id)) {
         let outbounds = [];
-        for (let tag_name in fallback_level_filtered_outbounds(section, group_id, level_id, urltest_candidate_tags, candidate_types)) {
+        for (let tag_name in fallback_level_filtered_outbounds(section, group_id, level_id, urltest_candidate_tags, candidate_types, provider_names)) {
             if (!assigned[tag_name]) {
                 assigned[tag_name] = true;
                 push(outbounds, tag_name);
@@ -927,9 +956,9 @@ function usable_group_descriptors(descriptors, group_tags) {
     return result;
 }
 
-function build_urltest_outbound(section, item, urltest_candidate_tags, candidate_types, provider_refs) {
+function build_urltest_outbound(section, item, urltest_candidate_tags, candidate_types, provider_refs, provider_names) {
     let urltest_id = item.id;
-    let urltest_outbounds = urltest_filtered_outbounds(section, urltest_id, urltest_candidate_tags, candidate_types);
+    let urltest_outbounds = urltest_filtered_outbounds(section, urltest_id, urltest_candidate_tags, candidate_types, provider_names);
     let urltest_outbound = {
         type: "urltest",
         tag: item.tag,
@@ -951,9 +980,9 @@ function build_urltest_outbound(section, item, urltest_candidate_tags, candidate
     return urltest_outbound;
 }
 
-function build_fallback_group_outbound(section, item, urltest_candidate_tags, candidate_types, group_tags_by_name, provider_refs) {
+function build_fallback_group_outbound(section, item, urltest_candidate_tags, candidate_types, group_tags_by_name, provider_refs, provider_names) {
     let group_id = item.id;
-    let levels = fallback_levels_with_outbounds(section, group_id, urltest_candidate_tags, candidate_types);
+    let levels = fallback_levels_with_outbounds(section, group_id, urltest_candidate_tags, candidate_types, provider_names);
     let providers = provider_tags(provider_refs);
     let outbound = {
         type: "fallback",
@@ -1002,11 +1031,31 @@ function add_proxy_selector(config, section, selector_tags, urltest_candidate_ta
     for (let item in items)
         group_tags[item.tag] = true;
 
+    let provider_names = {};
+    let provider_default = provider_refs[0]?.first;
+    if (length(items) > 0 || length(selector_tags) > 0 || provider_default) {
+        for (let ref in provider_refs) {
+            let replaced = [];
+            for (let group in ref.groups ?? []) {
+                let tag = group.outbound.tag;
+                if (group_tags[tag] || candidate_types[tag])
+                    continue;
+                push(config.outbounds, group.outbound);
+                push(urltest_candidate_tags, tag);
+                candidate_types[tag] = group.protocol;
+                provider_names[tag] = group.name;
+                push(replaced, group.name);
+            }
+            if (length(replaced) > 0)
+                ref.provider.exclude = filter_name_pattern(replaced, "");
+        }
+    }
+
     let descriptors = [];
     for (let item in items) {
         let outbound = item.kind == "urltest"
-            ? build_urltest_outbound(section, item, urltest_candidate_tags, candidate_types, provider_refs)
-            : build_fallback_group_outbound(section, item, urltest_candidate_tags, candidate_types, group_tags_by_name, provider_refs);
+            ? build_urltest_outbound(section, item, urltest_candidate_tags, candidate_types, provider_refs, provider_names)
+            : build_fallback_group_outbound(section, item, urltest_candidate_tags, candidate_types, group_tags_by_name, provider_refs, provider_names);
         push(descriptors, { kind: item.kind, tag: item.tag, outbound });
     }
 
@@ -1022,9 +1071,13 @@ function add_proxy_selector(config, section, selector_tags, urltest_candidate_ta
     for (let tag in selector_tags)
         push(selector_outbounds, tag);
 
+    append_unique_tags(selector_outbounds, keys(provider_names));
+
     if (length(urltest_tags) > 0 || length(fallback_tags) > 0) {
         selector_default = length(urltest_tags) > 0 ? urltest_tags[0]
             : fallback_tags[0];
+    } else if (selector_default == null && length(selector_outbounds) > 0) {
+        selector_default = provider_default;
     }
 
     let selector = {
@@ -1856,4 +1909,4 @@ function build(context) {
     return strip_internal_fields(config);
 }
 
-return { build, runnable };
+return { build, runnable, subscription_provider };

@@ -1,0 +1,223 @@
+#!/usr/bin/ucode
+
+unshift(REQUIRE_SEARCH_PATH, "/usr/lib/forkop/*.uc");
+let fs = require("fs");
+let exec = require("core.exec");
+let groups = require("singbox.xray_groups");
+let connections = require("config.connections");
+let generator = require("singbox.generator");
+let common = require("core.common");
+let uci = require("core.uci");
+
+const RECHECK_PREFERRED = 300;
+const RECHECK_BASE = 3600;
+
+function fetch(url, provider, work) {
+    let cfg = work + "/curl";
+    let response = work + "/response";
+    let curl = [ "url = " + sprintf("%J", url) ];
+    for (let key, values in provider.headers ?? {}) {
+        if (type(values) != "array")
+            values = [ values ];
+        for (let value in values)
+            push(curl, "header = " + sprintf("%J", key + ": " + value));
+    }
+    if (fs.writefile(cfg, join("\n", curl) + "\n") == null)
+        return null;
+    if (!exec.ok([ "/usr/bin/curl", "-q", "--fail", "--silent", "--compressed",
+        "--proto", "=https", "--connect-timeout", "6", "--max-time", "20",
+        "--max-filesize", "2097152", "--config", cfg, "--output", response ]))
+        return null;
+    return fs.readfile(response);
+}
+
+function native_members(body, provider, work) {
+    let path = work + "/probe-body";
+    let cfg = work + "/probe.json";
+    let secret = trim(fs.readfile("/proc/sys/kernel/random/uuid") ?? "");
+    if (secret == "" || fs.writefile(path, body) == null)
+        return null;
+    let source = { type: "local", tag: "probe", path };
+    for (let key in [ "include", "exclude", "exclude_types" ])
+        if (provider[key])
+            source[key] = provider[key];
+    if (fs.writefile(cfg, sprintf("%J", {
+        log: { level: "error" }, providers: [ source ],
+        outbounds: [{ type: "direct", tag: "direct" },
+            { type: "selector", tag: "probe-selector", providers: [ "probe" ] }],
+        route: { final: "direct" },
+        experimental: { clash_api: { external_controller: "127.0.0.1:49189", secret } }
+    })) == null)
+        return null;
+    if (fs.writefile(work + "/probe-curl", "header = " + sprintf("%J", "Authorization: Bearer " + secret) + "\n") == null)
+        return null;
+    let answer = exec.output([ "/bin/sh", "-c", '
+        /usr/bin/sing-box run -c "$1" -D "$2" >/dev/null 2>&1 &
+        child=$!
+        trap \'kill "$child" 2>/dev/null; wait "$child" 2>/dev/null\' EXIT
+        trap "exit 1" TERM INT HUP
+        for i in 1 2 3; do
+            kill -0 "$child" 2>/dev/null || exit 1
+            if /usr/bin/curl -q -fsS --noproxy "*" --max-time 1 -K "$2/probe-curl" http://127.0.0.1:49189/providers/proxies 2>/dev/null; then
+                exit 0
+            fi
+            sleep 1
+        done
+        exit 1
+    ', "forkop-probe", cfg, work ]);
+    try {
+        let members = json(answer ?? "").providers.probe.proxies;
+        if (type(members) == "array" && length(members) > 0)
+            return members;
+    } catch (e) {}
+    return null;
+}
+
+function get_candidate(url, provider, work, downloads, json_required) {
+    let key = groups.request_key({ ...provider, url });
+    if (key in downloads)
+        return downloads[key];
+    let body = fetch(url, provider, work);
+    if (body == null || trim(body) == "") {
+        downloads[key] = null;
+        return null;
+    }
+    let parsed = null;
+    try { parsed = json(body); }
+    catch (e) {}
+    if (json_required && type(parsed) != "array" && type(parsed) != "object") {
+        downloads[key] = null;
+        return null;
+    }
+    let members = native_members(body, provider, work);
+    downloads[key] = members == null ? null : { parsed, members };
+    return downloads[key];
+}
+
+function publish(provider, current, old, downloads, work) {
+    let variants = groups.source_variants(provider.url);
+    let chosen = variants.json;
+    let candidate = get_candidate(chosen, provider, work, downloads, true);
+    if (candidate == null) {
+        // Confirm that the base is usable before asking the running core
+        // to switch. A general outage should preserve its last good source.
+        chosen = variants.base;
+        candidate = get_candidate(chosen, provider, work, downloads, false);
+    }
+    if (candidate == null)
+        return false;
+    let safe_to_group = chosen == variants.json && !provider.include &&
+        !provider.exclude && !provider.exclude_types;
+    let result = groups.expand(safe_to_group ? candidate.parsed : null);
+    let imported = {};
+    for (let i, member in candidate.members)
+        imported[substr(member.name, length("probe/"))] = { protocol: lc(member.type), position: i };
+    result.groups = filter(result.groups, (group) => imported[group.name]);
+    result.documents = filter(result.documents, (document) =>
+        length(filter(result.groups, (group) => index(document.remarks, group.prefix) == 0)) > 0);
+    for (let group in result.groups) {
+        let entry = imported[group.name];
+        let previous_prefix = group.prefix;
+        group.protocol = entry.protocol;
+        group.prefix += entry.position + ".";
+        for (let document in result.documents)
+            if (index(document.remarks, previous_prefix) == 0)
+                document.remarks = group.prefix + substr(document.remarks, length(previous_prefix));
+    }
+    let path = groups.cache_path(provider.tag);
+    let first = provider.tag + substr(candidate.members[0].name, length("probe"));
+    // A later config reload must never use nodes fetched with other
+    // headers or a different URL under the same provider tag.
+    unshift(result.documents, { outbounds: [], forkop_xray_groups: {
+        version: groups.CACHE_VERSION, request: groups.request_key(provider), chosen, groups: result.groups,
+        marker: current?.updatedAt, first, checked: time()
+    } });
+    let pending = work + "/next";
+    if (fs.writefile(pending, sprintf("%J", result.documents)) == null)
+        return false;
+    if (!fs.rename(pending, path))
+        return false;
+    return (old?.chosen ?? provider.url) != chosen ||
+        sprintf("%J", old?.groups ?? []) != sprintf("%J", result.groups) ||
+        (length(result.groups) > 0 && old?.first != first);
+}
+
+function refresh(provider, current, old, downloads) {
+    let work = fs.mkdtemp(groups.DIR + "/work.XXXXXX");
+    if (work == null)
+        return false;
+    let changed = false;
+    try {
+        changed = publish(provider, current, old, downloads, work);
+    } catch (e) {
+        // Keep the last published subscription if this refresh fails.
+    }
+    for (let name in [ "curl", "response", "next", "probe.json", "probe-body", "probe-curl" ])
+        fs.unlink(work + "/" + name);
+    fs.rmdir(work);
+    return changed;
+}
+
+function configured_providers() {
+    connections.load();
+    let result = {};
+    for (let section in uci.section_objects("forkop", "section")) {
+        if (!common.bool_option(section, "enabled", true))
+            continue;
+        for (let subscription in connections.subscription_items(section)) {
+            let provider = generator.subscription_provider(section, subscription);
+            result[provider.tag] = provider;
+        }
+    }
+    return result;
+}
+
+function main() {
+    fs.mkdir(groups.DIR, 0700);
+    if ((exec.output([ "uci", "changes", "forkop" ]) ?? "x") != "")
+        return;
+    let config, runtime;
+    try {
+        config = json(fs.readfile("/etc/sing-box/config.json") ?? "");
+        let envelope = json(exec.output([ "/usr/bin/forkop", "clash_api", "GET", "/providers/proxies" ]) ?? "");
+        if (envelope.status != 200)
+            return;
+        runtime = type(envelope.body) == "string" ? json(envelope.body) : envelope.body;
+    } catch (e) {
+        return;
+    }
+
+    let needs_reload = false;
+    let downloads = {};
+    let sources = configured_providers();
+    for (let active in config.providers ?? []) {
+        let provider = sources[active.tag];
+        if (!provider)
+            continue;
+        if (!groups.eligible(provider))
+            continue;
+        let current = runtime.providers?.[provider.tag];
+        let old = groups.read_cache(provider);
+        let variants = groups.source_variants(provider.url);
+        if (active.url != provider.url && active.url != variants.json && active.url != variants.base)
+            continue;
+        let retry = old?.chosen == variants.json ? RECHECK_PREFERRED : RECHECK_BASE;
+        if (old != null && old.marker == current?.updatedAt && time() - old.checked < retry)
+            continue;
+        if (refresh(provider, current, old, downloads))
+            needs_reload = true;
+    }
+
+    // Keep retrying a failed reload without re-downloading the same source.
+    let pending = groups.DIR + "/reload";
+    if (needs_reload)
+        fs.writefile(pending, "1");
+    if (fs.stat(pending) && (exec.output([ "uci", "changes", "forkop" ]) ?? "x") == "" &&
+        exec.ok([ "/etc/init.d/forkop", "reload" ]))
+        fs.unlink(pending);
+}
+
+if (sourcepath(1))
+    return { native_members, publish, refresh, configured_providers };
+
+main();

@@ -6,9 +6,12 @@ b51c63b67a62abf0789d3758065a09babfd6749e542cde365dc154a0d4fbb1c1 644 usr/lib/for
 cb5a0a951931effff491b05e654b4df7b2089dfdc20a93d8366bda6e25ea33d0 644 usr/lib/forkop/service/state_service.uc
 9f607047be0e46e3b435fc3acebc5d6d4044f9b80e0f8ae331e4406b2940f549 644 usr/lib/forkop/singbox/generator.uc
 4679499ae673bf79594df53cd2bcc13e250db935ace863a1db840089f3c3326a 644 usr/lib/forkop/singbox/route.uc
+absent 644 usr/lib/forkop/singbox/xray_groups.uc
 absent 644 usr/lib/forkop/singbox/zapret2.uc
 absent 755 usr/libexec/forkop-zapret2-control
 absent 755 usr/libexec/forkop-zapret2-status
 absent 755 usr/libexec/forkop-zapret2-strategy
+absent 755 usr/libexec/forkop-xray-groups
 absent 644 usr/share/rpcd/acl.d/luci-app-forkop-zapret2.json
 27192fca7e45926be3c04cde7d5f12a577b3d4d2f469d961f58ae1f878255751 644 www/luci-static/resources/view/forkop/main.js
+absent 755 etc/init.d/forkop-xray-groups

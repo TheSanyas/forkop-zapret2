@@ -186,6 +186,14 @@ while read -r original patched mode path; do
 done < "$state/installed"
 [ "$conflicts" -eq 0 ] || die "No changes made. Keep $state and inspect the files listed above."
 
+if [ -z "$mod_root" ] && grep -q ' etc/init.d/forkop-xray-groups$' "$state/installed" &&
+	[ -x /etc/init.d/forkop-xray-groups ]; then
+	if /etc/init.d/forkop-xray-groups status >/dev/null 2>&1; then
+		/etc/init.d/forkop-xray-groups stop
+	fi
+	/etc/init.d/forkop-xray-groups disable
+fi
+
 was_running=0
 if forkop_running; then was_running=1; fi
 if [ -z "$mod_root" ] && pidof nfqws2 >/dev/null; then
