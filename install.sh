@@ -6,7 +6,7 @@ base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$base/bootstrap.sh"
 . "$base/engine.sh"
 . "$base/scaffold.sh"
-mod_release=v1.0.6-test-native
+mod_release=v1.0.8
 check_only=0
 with_zapret=ask
 component_only=0
@@ -199,6 +199,8 @@ rm -f "$state/installed.tmp"
 if [ "$fresh" -eq 1 ]; then
 	FORKOP_ZAPRET2_ENGINE_ARCHIVE="$state/scaffold.preparing/upstream.tar.gz" \
 		engine_apply provision "$engine_tag" "$engine_hash"
+	# nfqws2 drops privileges before loading Lua and payload files.
+	find "$mod_root/opt/zapret2" -type d -exec chmod 755 {} \;
 	rm -rf -- "$state/scaffold.preparing"
 elif [ "$with_zapret" = yes ]; then
 	engine_apply install "$engine_tag" "$engine_hash"
