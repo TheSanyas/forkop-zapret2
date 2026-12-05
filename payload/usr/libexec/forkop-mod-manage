@@ -5,7 +5,7 @@ umask 077
 action=$1
 case "$action" in install|update|remove-zapret2|remove-mod) ;; *) exit 2 ;; esac
 
-unset FORKOP_ZAPRET2_TEST_ROOT FORKOP_ZAPRET2_RELEASE_ARCHIVE
+unset FORKOP_ZAPRET2_TEST_ROOT FORKOP_ZAPRET2_RELEASE_ARCHIVE FORKOP_ZAPRET2_ENGINE_ARCHIVE
 state=/root/forkop-zapret2-mod
 component="$state/component"
 [ -s "$state/installed" ] && [ -f "$component/install.sh" ] || exit 1

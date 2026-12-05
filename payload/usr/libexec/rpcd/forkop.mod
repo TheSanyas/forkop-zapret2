@@ -17,6 +17,10 @@ case "$2" in
 		if [ -x /opt/zapret2/nfq2/nfqws2 ] &&
 			grep -q ' opt/zapret2/config$' /root/forkop-zapret2-mod/installed 2>/dev/null; then
 			json_add_boolean installed 1
+			if [ -s /root/forkop-zapret2-mod/engine.release ]; then
+				read -r version ignored < /root/forkop-zapret2-mod/engine.release
+				json_add_string engine_version "$version"
+			fi
 		else
 			json_add_boolean installed 0
 		fi

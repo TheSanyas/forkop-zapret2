@@ -307,6 +307,7 @@ if [ "$component_only" -eq 1 ]; then
 	fi
 	awk '$4 !~ /^opt\/zapret2\//' "$state/installed" > "$state/installed.next"
 	mv "$state/installed.next" "$state/installed"
+	rm -f "$state/engine.release"
 	echo 'Zapret2 removed. Forkop mod remains installed.'
 	exit 0
 fi
