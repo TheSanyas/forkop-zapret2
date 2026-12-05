@@ -28,7 +28,11 @@ trap 'exit 1' HUP INT TERM
 cd "$work"
 
 printf 'Скачиваем мод Forkop %s…\n' "$version"
-wget -q -O "$archive" "$release_url/$archive" || fail 'Не удалось скачать архив с GitHub.'
+if command -v curl >/dev/null 2>&1; then
+	curl -qfsSL --connect-timeout 15 --max-time 120 -o "$archive" "$release_url/$archive" || fail 'Не удалось скачать архив с GitHub.'
+else
+	wget -T 30 -O "$archive" "$release_url/$archive" || fail 'Не удалось скачать архив с GitHub.'
+fi
 printf '%s  %s\n' "$archive_sha256" "$archive" | sha256sum -c - || fail 'Контрольная сумма архива не совпала.'
 tar -xzf "$archive"
 sh ./forkop-2.0.0-zapret2-mod/install.sh "$@"

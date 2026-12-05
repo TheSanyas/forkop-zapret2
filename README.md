@@ -11,7 +11,7 @@
 ### Одной командой по SSH
 
 ```sh
-( f=$(mktemp /tmp/forkop-online.XXXXXX) || exit 1; trap 'rm -f -- "$f"' EXIT; wget -q -O "$f" https://github.com/TheSanyas/forkop-zapret2/releases/download/v1.0.8/install-online.sh && sh -n "$f" && sh "$f" )
+( f=$(mktemp /tmp/forkop-online.XXXXXX) || exit 1; trap 'rm -f -- "$f"' EXIT; u=https://github.com/TheSanyas/forkop-zapret2/releases/download/v1.0.8/install-online.sh; if command -v curl >/dev/null 2>&1; then curl -qfsSL --connect-timeout 15 --max-time 60 -o "$f" "$u"; else wget -T 30 -O "$f" "$u"; fi && sh -n "$f" && sh "$f" )
 ```
 
 Команда скачивает установщик, который сверяет SHA-256 архива и спрашивает, нужен ли Zapret2. Для запуска без интерактивного SSH передайте установщику `--with-zapret2` или `--without-zapret2`. Флаг `--check` запускает проверку совместимости.
