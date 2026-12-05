@@ -2,9 +2,9 @@
 set -eu
 umask 077
 
-version=v1.0.8
+version=v1.0.9
 archive=forkop-2.0.0-zapret2-mod.tar.gz
-archive_sha256=68873b8ee02bb8c156ee287eae5339e14be4edabc62c5204086a9cbba11ad412
+archive_sha256=cb79ca418c31b857c86ea3a4e619cf13a9e8e1162e3425ca7636ba5c268a5b11
 release_url=https://github.com/TheSanyas/forkop-zapret2/releases/download/$version
 
 fail() {
