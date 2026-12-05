@@ -90,7 +90,7 @@ function get_candidate(url, provider, work, downloads, json_required) {
         return null;
     }
     let members = native_members(body, provider, work);
-    downloads[key] = members == null ? null : { parsed, members };
+    downloads[key] = members == null ? null : { body, parsed, members };
     return downloads[key];
 }
 
@@ -124,20 +124,34 @@ function publish(provider, current, old, downloads, work) {
             if (index(document.remarks, previous_prefix) == 0)
                 document.remarks = group.prefix + substr(document.remarks, length(previous_prefix));
     }
+
+    let has_hysteria = length(filter(candidate.members, (member) => lc(member.type) == "hysteria2")) > 0;
+    // Keep the last Hysteria list if an update returns only other protocols.
+    if (old?.local_path && !has_hysteria)
+        return false;
+    let local_subscription = has_hysteria && length(result.groups) == 0;
+    if (local_subscription) {
+        let body_path = groups.subscription_cache_path(provider);
+        let pending_body = work + "/next-subscription";
+        if (fs.readfile(body_path) != candidate.body &&
+            (fs.writefile(pending_body, candidate.body) == null || !fs.rename(pending_body, body_path)))
+            return false;
+    }
     let path = groups.cache_path(provider.tag);
     let first = provider.tag + substr(candidate.members[0].name, length("probe"));
     // A later config reload must never use nodes fetched with other
     // headers or a different URL under the same provider tag.
     unshift(result.documents, { outbounds: [], forkop_xray_groups: {
         version: groups.CACHE_VERSION, request: groups.request_key(provider), chosen, groups: result.groups,
-        marker: current?.updatedAt, first, checked: time()
+        marker: current?.updatedAt, first, checked: time(), local_subscription
     } });
     let pending = work + "/next";
     if (fs.writefile(pending, sprintf("%J", result.documents)) == null)
         return false;
     if (!fs.rename(pending, path))
         return false;
-    return (old?.chosen ?? provider.url) != chosen ||
+    return !!old?.local_path != local_subscription ||
+        (!local_subscription && (old?.chosen ?? provider.url) != chosen) ||
         sprintf("%J", old?.groups ?? []) != sprintf("%J", result.groups) ||
         (length(result.groups) > 0 && old?.first != first);
 }
@@ -152,7 +166,7 @@ function refresh(provider, current, old, downloads) {
     } catch (e) {
         // Keep the last published subscription if this refresh fails.
     }
-    for (let name in [ "curl", "response", "next", "probe.json", "probe-body", "probe-curl" ])
+    for (let name in [ "curl", "response", "next", "next-subscription", "probe.json", "probe-body", "probe-curl" ])
         fs.unlink(work + "/" + name);
     fs.rmdir(work);
     return changed;
@@ -199,10 +213,11 @@ function main() {
         let current = runtime.providers?.[provider.tag];
         let old = groups.read_cache(provider);
         let variants = groups.source_variants(provider.url);
-        if (active.url != provider.url && active.url != variants.json && active.url != variants.base)
+        let local = active.type == "local" && active.path == groups.subscription_cache_path(provider);
+        if (!local && active.url != provider.url && active.url != variants.json && active.url != variants.base)
             continue;
         let retry = old?.chosen == variants.json ? RECHECK_PREFERRED : RECHECK_BASE;
-        if (old != null && old.marker == current?.updatedAt && time() - old.checked < retry)
+        if (old != null && (local || old.marker == current?.updatedAt) && time() - old.checked < retry)
             continue;
         if (refresh(provider, current, old, downloads))
             needs_reload = true;

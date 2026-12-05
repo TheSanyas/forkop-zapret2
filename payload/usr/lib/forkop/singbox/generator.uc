@@ -588,10 +588,18 @@ function subscription_provider(section, subscription) {
 function add_subscription_provider(config, section, subscription) {
     let provider = subscription_provider(section, subscription);
     let tag_name = provider.tag;
-    let ref = { tag: tag_name, provider, groups: [] };
     let cached = xray_groups.eligible(provider) ? xray_groups.read_cache(provider) : null;
-    if (cached != null)
+    if (cached?.local_path) {
+        // The worker refreshes this file. The core can load it before the network is ready.
+        delete provider.url;
+        delete provider.headers;
+        delete provider.update_interval;
+        provider.type = "local";
+        provider.path = cached.local_path;
+    }
+    else if (cached != null)
         provider.url = cached.chosen;
+    let ref = { tag: tag_name, provider, groups: [] };
     push(config.providers, provider);
     ref.first = cached?.first;
     if (length(cached?.groups ?? []) > 0) {

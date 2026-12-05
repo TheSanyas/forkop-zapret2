@@ -133,11 +133,12 @@ rollback_failure() {
 trap rollback_failure EXIT
 
 if [ "$component_only" -eq 0 ] && command -v apk >/dev/null &&
-	{ apk_cmd info -e curl >/dev/null 2>&1 || [ ! -x "$mod_root/usr/bin/curl" ]; }; then
+	{ ! apk_cmd info -e ucode-mod-digest >/dev/null 2>&1 ||
+	  apk_cmd info -e curl >/dev/null 2>&1 || [ ! -x "$mod_root/usr/bin/curl" ]; }; then
 	base_deps=forkop-zapret2-mod-base-deps
 	! apk_cmd info -e "$base_deps" >/dev/null 2>&1 || die "Осталась группа зависимостей прошлой установки: $base_deps."
 	printf '%s\n' "$base_deps" > "$state/base-deps-owned"
-	apk_cmd add --force-non-repository --virtual "$base_deps" curl unzip
+	apk_cmd add --force-non-repository --virtual "$base_deps" curl unzip ucode-mod-digest
 fi
 
 if [ "$fresh" -eq 1 ]; then

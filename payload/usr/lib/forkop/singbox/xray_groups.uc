@@ -1,4 +1,5 @@
 let fs = require("fs");
+let digest = require("digest");
 
 const DIR = "/tmp/forkop-xray-groups";
 const CACHE_VERSION = 2;
@@ -30,6 +31,10 @@ function request_key(provider) {
 
 function cache_path(tag) {
     return DIR + "/" + replace(replace(replace(b64enc(tag), /\+/g, "-"), /\//g, "_"), /=+$/, "") + ".json";
+}
+
+function subscription_cache_path(provider) {
+    return cache_path(provider.tag) + "." + digest.sha256(request_key(provider)) + ".subscription";
 }
 
 function selected_outbounds(profile) {
@@ -103,11 +108,13 @@ function read_cache(provider) {
         let variants = source_variants(provider.url);
         if (variants == null || (meta.chosen != variants.json && meta.chosen != variants.base))
             return null;
+        let body = meta.local_subscription ? subscription_cache_path(provider) : null;
         return { path, groups: meta.groups, marker: meta.marker, first: meta.first,
-            chosen: meta.chosen, checked: meta.checked };
+            chosen: meta.chosen, checked: meta.checked,
+            local_path: body && fs.stat(body)?.size > 0 ? body : null };
     } catch (e) {
         return null;
     }
 }
 
-return { DIR, CACHE_VERSION, eligible, source_variants, request_key, cache_path, expand, read_cache };
+return { DIR, CACHE_VERSION, eligible, source_variants, request_key, cache_path, subscription_cache_path, expand, read_cache };
