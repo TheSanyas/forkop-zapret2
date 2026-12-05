@@ -8,6 +8,16 @@
 
 Понадобятся [Forkop 2.0.0](https://github.com/ushan0v/forkop/releases/tag/2.0.0) и OpenWrt с пакетным менеджером `apk`. Мод скачивает официальный архив [Zapret2 от bol-van](https://github.com/bol-van/zapret2/releases/tag/v1.0.8), проверяет его SHA-256 и выбирает бинарник для архитектуры роутера. Системные зависимости устанавливаются из репозиториев OpenWrt.
 
+### Одной командой по SSH
+
+```sh
+( f=$(mktemp /tmp/forkop-online.XXXXXX) || exit 1; trap 'rm -f -- "$f"' EXIT; wget -q -O "$f" https://github.com/TheSanyas/forkop-zapret2/releases/download/v1.0.8/install-online.sh && sh -n "$f" && sh "$f" )
+```
+
+Команда скачивает установщик, который сверяет SHA-256 архива и спрашивает, нужен ли Zapret2. Для запуска без интерактивного SSH передайте установщику `--with-zapret2` или `--without-zapret2`. Флаг `--check` запускает проверку совместимости.
+
+### Установка из скачанного архива
+
 1. Скачайте архив со [страницы релизов](../../releases) и перенесите его на роутер в `/tmp`.
 2. Выполните по SSH:
 
@@ -58,3 +68,5 @@ sh /root/forkop-zapret2-mod/uninstall.sh
 - [Контрольные суммы SHA-256](downloads/SHA256SUMS)
 
 Изменения Forkop находятся в [source/forkop.patch](source/forkop.patch). Базовый коммит Forkop — `9544f3de09c62c935e1147147136234594d04f02`. Условия лицензирования приведены в [LICENSE-Forkop](LICENSE-Forkop). Бинарные пакеты Zapret2 скачиваются при установке.
+
+Лицензия кода Zapret2, включённого в архив мода, находится в [LICENSE-Zapret2](LICENSE-Zapret2).
