@@ -12,6 +12,8 @@ absent 755 usr/libexec/forkop-zapret2-control
 absent 755 usr/libexec/forkop-zapret2-status
 absent 755 usr/libexec/forkop-zapret2-strategy
 absent 755 usr/libexec/forkop-xray-groups
+absent 755 usr/libexec/forkop-mod-manage
+absent 755 usr/libexec/rpcd/forkop.mod
 absent 644 usr/share/rpcd/acl.d/luci-app-forkop-zapret2.json
 27192fca7e45926be3c04cde7d5f12a577b3d4d2f469d961f58ae1f878255751 644 www/luci-static/resources/view/forkop/main.js
 absent 755 etc/init.d/forkop-xray-groups

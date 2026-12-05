@@ -1,4 +1,13 @@
 #!/bin/sh
+registry=/root/forkop-zapret2-mod/installed
+if [ -f "$registry" ] && ! grep -q ' opt/zapret2/config$' "$registry"; then
+	case "${1:-}" in
+		status) echo waiting ;;
+		sync|stop) ;;
+		*) exit 2 ;;
+	esac
+	exit 0
+fi
 set -eu
 plan=/var/run/forkop-zapret2-profiles
 

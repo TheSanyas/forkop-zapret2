@@ -146,6 +146,11 @@ function render() {
         textE("div", {
           id: "components-config",
           class: "fkp_components-page__block"
+        }),
+        textE("div", {
+          id: "components-zapret2",
+          class: "fkp_components-page__block",
+          hidden: true
         })
       ]),
       textE("div", { id: "components-run", class: "fkp_components-page__run" })
@@ -4362,6 +4367,100 @@ var AFTER_RUN_TEXTS = {
   reload: () => _("the page reloads"),
   leave: () => _("going to the LuCI home page")
 };
+function mountZapretComponents(root, showOutput, stockBusy) {
+  const methods = Object.fromEntries(
+    ["status", "output", "install", "update", "remove-zapret2", "remove-mod"].map(
+      (method) => [method, rpc.declare({ object: "forkop.mod", method, reject: true })]
+    )
+  );
+  const getChanges = rpc.declare({ object: "uci", method: "changes", expect: { changes: {} }, reject: true });
+  const panel = root.querySelector("#components-zapret2");
+  let busy = false;
+  let installed = false;
+  let title = "";
+  let tracking = false;
+  function button(label, click, destructive = false) {
+    return textE("button", {
+      type: "button",
+      class: destructive ? "btn cbi-button cbi-button-negative" : "btn cbi-button",
+      click
+    }, label);
+  }
+  const toggle = button("Установить Zapret2", () => {
+    if (installed) confirmRemoval("Удалить Zapret2", "remove-zapret2");
+    else void runAction("install");
+  });
+  const update = button("Обновить Zapret2", () => void runAction("update"));
+  const remove = button("Удалить мод", () => confirmRemoval("Удалить мод", "remove-mod"), true);
+  panel.append(textE("b", {}, "Мод Forkop"), toggle, update, remove);
+  function renderState() {
+    toggle.textContent = installed ? "Удалить Zapret2" : "Установить Zapret2";
+    update.hidden = !installed;
+    for (const control of [toggle, update, remove]) control.disabled = busy || stockBusy();
+  }
+  function confirmRemoval(title, action) {
+    ui.showModal(title, [
+      textE("p", {}, "Все секции с действием Zapret2 будут переключены на Connection и выключены. Их параметры сохранятся."),
+      textE("div", { class: "fkp-partial-modal__footer" }, [
+        button(_("Cancel"), () => ui.hideModal()),
+        button(title, () => {
+          ui.hideModal();
+          void runAction(action);
+        }, true)
+      ])
+    ]);
+  }
+  async function refresh() {
+    const reply = await methods.status();
+    if (typeof reply?.installed !== "boolean") throw new Error("Не удалось получить состояние мода.");
+    const { phase, message, operation } = reply;
+    installed = reply.installed;
+    busy = phase === "running";
+    panel.hidden = false;
+    renderState();
+    if (busy) tracking = true;
+    if (tracking) {
+      const log = operation ? await methods.output().catch(() => null) : null;
+      const output = log?.operation === operation ? log?.output || "" : "";
+      showOutput(title || "Мод Forkop", output, busy, phase === "0", message);
+    }
+    if (busy) {
+      window.setTimeout(() => {
+        if (panel.isConnected) refresh().catch(showError);
+      }, 1200);
+    } else tracking = false;
+  }
+  function showError(error) {
+    busy = false;
+    renderState();
+    if (tracking) showOutput(title, "", false, false, error.message || "Не удалось выполнить операцию.");
+    tracking = false;
+  }
+  async function runAction(action) {
+    if (busy || stockBusy()) return;
+    busy = true;
+    tracking = true;
+    title = action === "update" ? "Обновить Zapret2" : action === "remove-mod" ? "Удалить мод" : toggle.textContent;
+    renderState();
+    showOutput(title, "", true, false);
+    try {
+      const changes = await getChanges();
+      if (changes?.forkop?.length) throw new Error("Сначала примените или отмените отложенные изменения Forkop.");
+      const result = await methods[action]();
+      if (result?.code !== 0) throw new Error(result?.message?.trim() || "Не удалось выполнить операцию.");
+      if (action === "remove-mod") {
+        showOutput(title, result.output || "", false, true, "Мод удалён. Страница будет обновлена.");
+        window.setTimeout(() => window.location.reload(), 1600);
+        return;
+      }
+      await refresh();
+    } catch (error) {
+      showError(error);
+    }
+  }
+  void refresh().catch(showError);
+  return renderState;
+}
 function initController() {
   if (controllerInitialized || !pageRoot) {
     return;
@@ -4425,6 +4524,10 @@ function initController() {
   );
   let runState = null;
   let runDrawn = "";
+  let modShown = false;
+  let modBusy = false;
+  let modText = "";
+  let modAt = null;
   function renderRun(state) {
     runSide.hidden = !state.id && !state.starting;
     stopButton.hidden = !state.running || !state.id;
@@ -4464,7 +4567,7 @@ function initController() {
   async function openLog() {
     logButton.disabled = true;
     try {
-      const text8 = await installerApi.log();
+      const text8 = modShown ? terminal.text() : await installerApi.log();
       ui.showModal(_("Installer log"), renderModal(text8, "forkop-install-log"));
     } catch (error) {
       showToast(
@@ -4479,7 +4582,7 @@ function initController() {
   function renderActions(state) {
     const operation = store.get().serviceState.data.forkopBusy;
     const live = state.starting || state.running;
-    const blocked = live || operation !== null && operation !== "install";
+    const blocked = modBusy || live || operation !== null && operation !== "install";
     const drawn = JSON.stringify([blocked, live && state.action]);
     if (drawn === actionsDrawn) {
       return;
@@ -4547,7 +4650,7 @@ function initController() {
   let configBusy = null;
   let configDrawn = "";
   function renderConfig() {
-    const live = Boolean(runState?.starting || runState?.running);
+    const live = modBusy || Boolean(runState?.starting || runState?.running);
     const drawn = JSON.stringify([configBusy, live]);
     if (drawn === configDrawn) {
       return;
@@ -4651,11 +4754,20 @@ function initController() {
   }
   const run = createInstallerRun({
     api: installerApi,
-    terminal,
+    terminal: {
+      reset: () => { if (!modShown) terminal.reset(); },
+      write: (data) => { if (!modShown) terminal.write(data); }
+    },
     lang: installerLanguage,
     onChange: (state) => {
       runState = state;
-      renderRun(state);
+      if (state.starting && !modBusy && modShown) {
+        modShown = false;
+        terminal.reset();
+        runDrawn = "";
+      }
+      if (!modShown) renderRun(state);
+      renderModButtons();
       renderActions(state);
       renderConfig();
     },
@@ -4667,6 +4779,43 @@ function initController() {
         window.location.reload();
       }
     }
+  });
+  const renderModButtons = mountZapretComponents(root, (title, output, running, ok, message) => {
+    if (!modShown || running && !modBusy) {
+      modAt = Math.floor(Date.now() / 1000);
+      modText = "";
+    }
+    modShown = true;
+    modBusy = running;
+    const text = title + "\n\n" + output + (message && !output.includes(message) ? "\n" + message + "\n" : "");
+    if (text.startsWith(modText) && modText) terminal.write(text.slice(modText.length));
+    else {
+      terminal.reset();
+      terminal.write(text);
+    }
+    modText = text;
+    renderRun({
+      ...run.state,
+      id: "forkop-mod",
+      starting: false,
+      running,
+      interactive: false,
+      stopping: false,
+      interrupted: false,
+      lost: false,
+      log: Boolean(output || message),
+      after: null,
+      exit: running ? null : ok ? 0 : 1,
+      startedAt: modAt,
+      finishedAt: Math.floor(Date.now() / 1000)
+    });
+    stopButton.hidden = true;
+    renderActions(run.state);
+    renderConfig();
+  }, () => {
+    const state = runState ?? run.state;
+    const operation = store.get().serviceState.data.forkopBusy;
+    return state.starting || state.running || operation !== null;
   });
   renderRun(run.state);
   renderActions(run.state);
@@ -4684,6 +4833,7 @@ function initController() {
       run.refresh();
     }
     renderActions(runState ?? run.state);
+    renderModButtons();
   });
   if (componentsTabShown()) {
     run.setShown(true);
@@ -4755,6 +4905,18 @@ controls at least, growing with its output up to its limit. */
     padding: 10px;
     border: 2px var(--background-color-low, lightgray) solid;
     border-radius: 4px;
+}
+
+#components-zapret2[hidden],
+#components-zapret2 > button[hidden] {
+    display: none;
+}
+
+#components-zapret2 > button {
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin: 0;
 }
 
 /* A definite zero width keeps a long version string from widening the column. */

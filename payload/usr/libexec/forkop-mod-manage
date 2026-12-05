@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+umask 077
+[ "$#" -eq 1 ] || exit 2
+action=$1
+case "$action" in install|update|remove-zapret2|remove-mod) ;; *) exit 2 ;; esac
+
+unset FORKOP_ZAPRET2_TEST_ROOT FORKOP_ZAPRET2_RELEASE_ARCHIVE
+state=/root/forkop-zapret2-mod
+component="$state/component"
+[ -s "$state/installed" ] && [ -f "$component/install.sh" ] || exit 1
+[ -z "$(uci changes forkop)" ] && [ -z "$(uci changes zapret2)" ] || {
+	echo 'Сначала примените или отмените отложенные изменения.'
+	exit 1
+}
+
+job=/var/run/forkop-mod-operation
+mkdir -p "$job"
+exec 9>"$job/lock"
+flock -n 9 || { echo 'Другая операция уже выполняется.'; exit 1; }
+export FORKOP_ZAPRET2_LOCK_HELD=1
+if [ "$action" = remove-mod ]; then
+	export FORKOP_ZAPRET2_DEFER_RPC_RELOAD=1
+	exec sh "$state/uninstall.sh"
+fi
+operation="$$"
+: > "$job/output"
+printf 'running\n\n%s\n' "$operation" > "$job/status.next"
+mv "$job/status.next" "$job/status"
+(
+	trap '' HUP
+	set +e
+	case "$action" in
+		install)
+			message='Zapret2 установлен.'
+			sh "$component/install.sh" --zapret2-only
+			;;
+		remove-zapret2)
+			message='Zapret2 удалён. Мод Forkop остаётся установлен.'
+			sh "$state/uninstall.sh" --zapret2-only
+			;;
+		update)
+			if sh "$component/install.sh" --update-zapret2; then
+				message=$(tail -n 1 "$job/output")
+			else
+				message='Обновление не применено. Подробности: /var/run/forkop-mod-operation/output'
+				false
+			fi
+			;;
+	esac
+	result=$?
+	if [ "$result" -ne 0 ] && [ "$action" != update ]; then
+		message='Операция завершилась с ошибкой. Журнал на роутере: /var/run/forkop-mod-operation/output'
+	fi
+	printf '%s\n%s\n%s\n' "$result" "$message" "$operation" > "$job/status.next"
+	mv "$job/status.next" "$job/status"
+) </dev/null > "$job/output" 2>&1 &
+printf '%s\n' started

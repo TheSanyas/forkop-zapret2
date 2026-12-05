@@ -907,3 +907,260 @@ diff --git a/fe-app-forkop/src/forkop/methods/custom/getDashboardSections.ts b/f
          latency:
            selectedGroupMember?.latency || item.value.history?.[0]?.delay || 0,
          type: fallbackConfig
+diff --git a/fe-app-forkop/src/forkop/tabs/components/initController.ts b/fe-app-forkop/src/forkop/tabs/components/initController.ts
+--- a/fe-app-forkop/src/forkop/tabs/components/initController.ts
++++ b/fe-app-forkop/src/forkop/tabs/components/initController.ts
+@@ -87,6 +87,103 @@
+   reload: () => _('the page reloads'),
+   leave: () => _('going to the LuCI home page'),
+ };
++
++function mountZapretComponents(root: HTMLElement, showOutput: (title: string, output: string, running: boolean, ok: boolean, message?: string) => void, stockBusy: () => boolean) {
++  const methods = Object.fromEntries(
++    ["status", "output", "install", "update", "remove-zapret2", "remove-mod"].map(
++      (method) => [method, rpc.declare({ object: "forkop.mod", method, ...{ reject: true } })]
++    )
++  );
++  const getChanges = rpc.declare({ object: "uci", method: "changes", expect: { changes: {} }, ...{ reject: true } });
++  const panel = root.querySelector<HTMLElement>("#components-zapret2");
++  if (!panel) return () => {};
++  const controls = panel;
++  let busy = false;
++  let installed = false;
++  let title = "";
++  let tracking = false;
++  function button(label: string, click: () => void, destructive = false) {
++    return E("button", {
++      type: "button",
++      class: destructive ? "btn cbi-button cbi-button-negative" : "btn cbi-button",
++      click
++    }, label);
++  }
++  const toggle = button("Установить Zapret2", () => {
++    if (installed) confirmRemoval("Удалить Zapret2", "remove-zapret2");
++    else void runAction("install");
++  });
++  const update = button("Обновить Zapret2", () => void runAction("update"));
++  const remove = button("Удалить мод", () => confirmRemoval("Удалить мод", "remove-mod"), true);
++  controls.append(E("b", {}, "Мод Forkop"), toggle, update, remove);
++  function renderState() {
++    toggle.textContent = installed ? "Удалить Zapret2" : "Установить Zapret2";
++    update.hidden = !installed;
++    for (const control of [toggle, update, remove]) control.disabled = busy || stockBusy();
++  }
++  function confirmRemoval(title: string, action: string) {
++    ui.showModal(title, [
++      E("p", {}, "Все секции с действием Zapret2 будут переключены на Connection и выключены. Их параметры сохранятся."),
++      E("div", { class: "fkp-partial-modal__footer" }, [
++        button(_("Cancel"), () => ui.hideModal()),
++        button(title, () => {
++          ui.hideModal();
++          void runAction(action);
++        }, true)
++      ])
++    ]);
++  }
++  async function refresh() {
++    const reply = await methods.status() as { installed: boolean; phase?: string; message?: string; operation?: string } | null;
++    if (typeof reply?.installed !== "boolean") throw new Error("Не удалось получить состояние мода.");
++    const { phase, message, operation } = reply;
++    installed = reply.installed;
++    busy = phase === "running";
++    controls.hidden = false;
++    renderState();
++    if (busy) tracking = true;
++    if (tracking) {
++      const log = operation ? await methods.output().catch(() => null) : null;
++      const output = (log as {operation?: string; output?: string} | null)?.operation === operation ? (log as {output?: string} | null)?.output || "" : "";
++      showOutput(title || "Мод Forkop", output, busy, phase === "0", message);
++    }
++    if (busy) {
++      window.setTimeout(() => {
++        if (controls.isConnected) refresh().catch(showError);
++      }, 1200);
++    } else tracking = false;
++  }
++  function showError(error: unknown) {
++    busy = false;
++    renderState();
++    if (tracking) showOutput(title, "", false, false, error instanceof Error ? error.message : "Не удалось выполнить операцию.");
++    tracking = false;
++  }
++  async function runAction(action: string) {
++    if (busy || stockBusy()) return;
++    busy = true;
++    tracking = true;
++    title = action === "update" ? "Обновить Zapret2" : action === "remove-mod" ? "Удалить мод" : (toggle.textContent ?? "Zapret2");
++    renderState();
++    showOutput(title, "", true, false);
++    try {
++      const changes = await getChanges() as { forkop?: unknown[] } | null;
++      if (changes?.forkop?.length) throw new Error("Сначала примените или отмените отложенные изменения Forkop.");
++      const result = await methods[action]() as { code: number; message?: string; output?: string } | null;
++      if (result?.code !== 0) throw new Error(result?.message?.trim() || "Не удалось выполнить операцию.");
++      if (action === "remove-mod") {
++        showOutput(title, result.output || "", false, true, "Мод удалён. Страница будет обновлена.");
++        window.setTimeout(() => window.location.reload(), 1600);
++        return;
++      }
++      await refresh();
++    } catch (error) {
++      showError(error);
++    }
++  }
++  void refresh().catch(showError);
++  return renderState;
++}
+ 
+ export function initController(): void {
+   if (controllerInitialized || !pageRoot) {
+@@ -154,6 +251,10 @@
+ 
+   let runState: InstallerRunState | null = null;
+   let runDrawn = '';
++  let modShown = false;
++  let modBusy = false;
++  let modText = '';
++  let modAt: number | null = null;
+ 
+   function renderRun(state: InstallerRunState) {
+     runSide.hidden = !state.id && !state.starting;
+@@ -197,7 +298,7 @@
+   async function openLog() {
+     logButton.disabled = true;
+     try {
+-      const text = await installerApi.log();
++      const text = modShown ? terminal.text() : await installerApi.log();
+       ui.showModal(_('Installer log'), renderModal(text, 'forkop-install-log'));
+     } catch (error) {
+       showToast(
+@@ -216,7 +317,7 @@
+     const operation = store.get().serviceState.data.forkopBusy;
+     const live = state.starting || state.running;
+     // a start, stop or apply in progress leaves install.sh nothing safe to stop
+-    const blocked = live || (operation !== null && operation !== 'install');
++    const blocked = modBusy || live || (operation !== null && operation !== 'install');
+     const drawn = JSON.stringify([blocked, live && state.action]);
+     if (drawn === actionsDrawn) {
+       return;
+@@ -298,7 +399,7 @@
+   let configDrawn = '';
+ 
+   function renderConfig() {
+-    const live = Boolean(runState?.starting || runState?.running);
++    const live = modBusy || Boolean(runState?.starting || runState?.running);
+     const drawn = JSON.stringify([configBusy, live]);
+     if (drawn === configDrawn) {
+       return;
+@@ -409,11 +510,20 @@
+ 
+   const run = createInstallerRun({
+     api: installerApi,
+-    terminal,
++    terminal: {
++      reset: () => { if (!modShown) terminal.reset(); },
++      write: (data) => { if (!modShown) terminal.write(data); },
++    },
+     lang: installerLanguage,
+     onChange: (state) => {
+       runState = state;
+-      renderRun(state);
++      if (state.starting && !modBusy && modShown) {
++        modShown = false;
++        terminal.reset();
++        runDrawn = '';
++      }
++      if (!modShown) renderRun(state);
++      renderModButtons();
+       renderActions(state);
+       renderConfig();
+     },
+@@ -427,6 +537,43 @@
+     },
+   });
+ 
++  const renderModButtons = mountZapretComponents(root, (title, output, running, ok, message) => {
++    if (!modShown || running && !modBusy) {
++      modAt = Math.floor(Date.now() / 1000);
++      modText = "";
++    }
++    modShown = true;
++    modBusy = running;
++    const text = title + "\n\n" + output + (message && !output.includes(message) ? "\n" + message + "\n" : "");
++    if (text.startsWith(modText) && modText) terminal.write(text.slice(modText.length));
++    else {
++      terminal.reset();
++      terminal.write(text);
++    }
++    modText = text;
++    renderRun({
++      ...run.state,
++      id: "forkop-mod",
++      starting: false,
++      running,
++      interactive: false,
++      stopping: false,
++      interrupted: false,
++      lost: false,
++      log: Boolean(output || message),
++      after: null,
++      exit: running ? null : ok ? 0 : 1,
++      startedAt: modAt,
++      finishedAt: Math.floor(Date.now() / 1000)
++    });
++    stopButton.hidden = true;
++    renderActions(run.state);
++    renderConfig();
++  }, () => {
++    const state = runState ?? run.state;
++    const operation = store.get().serviceState.data.forkopBusy;
++    return state.starting || state.running || operation !== null;
++  });
+   renderRun(run.state);
+   renderActions(run.state);
+   renderConfig();
+@@ -444,6 +591,7 @@
+       run.refresh();
+     }
+     renderActions(runState ?? run.state);
++    renderModButtons();
+   });
+   if (componentsTabShown()) {
+     run.setShown(true);
+diff --git a/fe-app-forkop/src/forkop/tabs/components/render.ts b/fe-app-forkop/src/forkop/tabs/components/render.ts
+--- a/fe-app-forkop/src/forkop/tabs/components/render.ts
++++ b/fe-app-forkop/src/forkop/tabs/components/render.ts
+@@ -37,6 +37,11 @@
+           id: 'components-config',
+           class: 'fkp_components-page__block',
+         }),
++        E('div', {
++          id: 'components-zapret2',
++          class: 'fkp_components-page__block',
++          hidden: true,
++        }),
+       ]),
+       E('div', { id: 'components-run', class: 'fkp_components-page__run' }),
+     ],
+diff --git a/fe-app-forkop/src/forkop/tabs/components/styles.ts b/fe-app-forkop/src/forkop/tabs/components/styles.ts
+--- a/fe-app-forkop/src/forkop/tabs/components/styles.ts
++++ b/fe-app-forkop/src/forkop/tabs/components/styles.ts
+@@ -70,6 +70,18 @@
+     border-radius: 4px;
+ }
+ 
++#components-zapret2[hidden],
++#components-zapret2 > button[hidden] {
++    display: none;
++}
++
++#components-zapret2 > button {
++    box-sizing: border-box;
++    inline-size: 100%;
++    min-inline-size: 0;
++    margin: 0;
++}
++
+ /* A definite zero width keeps a long version string from widening the column. */
+ .fkp_components-page__block--versions {
+     width: 0;

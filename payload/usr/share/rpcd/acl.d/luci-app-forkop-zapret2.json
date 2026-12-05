@@ -1,9 +1,12 @@
 {
   "luci-app-forkop-zapret2": {
-    "description": "Read the status of the Zapret2 service managed by Forkop",
+    "description": "Read and manage the Forkop Zapret2 mod",
     "read": {
-      "ubus": { "file": ["exec"] },
+      "ubus": { "file": ["exec"], "forkop.mod": ["status"] },
       "file": { "/usr/libexec/forkop-zapret2-status": ["exec"] }
+    },
+    "write": {
+      "ubus": { "forkop.mod": ["output", "install", "update", "remove-zapret2", "remove-mod"] }
     }
   }
 }
