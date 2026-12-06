@@ -30,7 +30,10 @@ fi
 if [ "$update_only" -eq 1 ]; then
 	[ "$#" -eq 1 ] || die 'Запустите --update-zapret2 без других флагов.'
 	if [ -z "$mod_root" ]; then
-		[ -z "$(uci changes forkop)" ] && [ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените отложенные изменения.'
+		[ -z "$(uci changes forkop)" ] || die 'Сначала примените или отмените изменения в Forkop.'
+		if [ -f /etc/config/zapret2 ]; then
+			[ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените изменения в Zapret2.'
+		fi
 	fi
 	engine_update
 	exit 0
@@ -55,7 +58,9 @@ if [ -z "$mod_root" ]; then
 	[ "$(id -u)" = 0 ] || die 'Запустите команду от имени root на роутере с OpenWrt.'
 	[ -x /etc/init.d/forkop ] || die 'Сначала установите штатный Forkop 2.0.0.'
 	[ -z "$(uci changes forkop)" ] || die 'Сначала примените или отмените изменения в Forkop.'
-	[ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените изменения в Zapret2.'
+	if [ -f /etc/config/zapret2 ]; then
+		[ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените изменения в Zapret2.'
+	fi
 	if [ "$with_zapret" = yes ] && { pidof nfqws2 >/dev/null || { [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 enabled; }; }; then
 		die 'Перед установкой остановите Zapret2 и отключите его отдельный автозапуск.'
 	fi

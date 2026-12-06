@@ -139,7 +139,9 @@ if [ -z "$mod_root" ]; then
 		flock -n 9 || die 'Мод уже выполняет другую операцию. Дождитесь её завершения.'
 	fi
 	[ -z "$(uci changes forkop)" ] || die 'Сначала примените или отмените изменения в Forkop.'
-	[ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените изменения в Zapret2.'
+	if [ -f /etc/config/zapret2 ]; then
+		[ -z "$(uci changes zapret2)" ] || die 'Сначала примените или отмените изменения в Zapret2.'
+	fi
 fi
 
 forkop_uci() {
