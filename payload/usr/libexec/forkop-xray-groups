@@ -113,17 +113,47 @@ function publish(provider, current, old, downloads, work) {
     for (let i, member in candidate.members)
         imported[substr(member.name, length("probe/"))] = { protocol: lc(member.type), position: i };
     result.groups = filter(result.groups, (group) => imported[group.name]);
-    result.documents = filter(result.documents, (document) =>
-        length(filter(result.groups, (group) => index(document.remarks, group.prefix) == 0)) > 0);
+    // Keep active tags and ordering when a provider shuffles the same profiles.
+    // The numeric position is also used by LuCI to place the group in its list.
+    let remaining = {};
+    let positions = {};
+    let ordered = [];
+    for (let group in result.groups)
+        remaining[group.name] = group;
+    for (let previous in old?.groups ?? []) {
+        let group = remaining[previous.name];
+        let position = match(previous.prefix ?? "", /([0-9]+)\.$/);
+        if (!group || !position || index(previous.prefix, group.prefix) != 0 || positions[position[1]])
+            continue;
+        positions[position[1]] = true;
+        push(ordered, { group, position: int(position[1]) });
+        delete remaining[group.name];
+    }
     for (let group in result.groups) {
+        if (!remaining[group.name])
+            continue;
+        let position = imported[group.name].position;
+        while (positions[position])
+            position++;
+        positions[position] = true;
+        push(ordered, { group, position });
+    }
+    result.groups = map(ordered, (item) => item.group);
+    let documents = [];
+    for (let item in ordered) {
+        let group = item.group;
         let entry = imported[group.name];
         let previous_prefix = group.prefix;
         group.protocol = entry.protocol;
-        group.prefix += entry.position + ".";
-        for (let document in result.documents)
-            if (index(document.remarks, previous_prefix) == 0)
+        group.prefix += item.position + ".";
+        for (let document in result.documents) {
+            if (index(document.remarks, previous_prefix) == 0) {
                 document.remarks = group.prefix + substr(document.remarks, length(previous_prefix));
+                push(documents, document);
+            }
+        }
     }
+    result.documents = documents;
 
     let has_hysteria = length(filter(candidate.members, (member) => lc(member.type) == "hysteria2")) > 0;
     // Keep the last Hysteria list if an update returns only other protocols.
@@ -139,6 +169,10 @@ function publish(provider, current, old, downloads, work) {
     }
     let path = groups.cache_path(provider.tag);
     let first = provider.tag + substr(candidate.members[0].name, length("probe"));
+    let previous_first = old?.first;
+    if (previous_first && index(previous_first, provider.tag + "/") == 0 &&
+        imported[substr(previous_first, length(provider.tag) + 1)])
+        first = previous_first;
     // A later config reload must never use nodes fetched with other
     // headers or a different URL under the same provider tag.
     unshift(result.documents, { outbounds: [], forkop_xray_groups: {
