@@ -6,7 +6,7 @@ base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$base/bootstrap.sh"
 . "$base/engine.sh"
 . "$base/scaffold.sh"
-mod_release=v1.0.10
+mod_release=v1.0.11
 check_only=0
 with_zapret=ask
 component_only=0

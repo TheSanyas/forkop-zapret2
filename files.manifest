@@ -1,6 +1,7 @@
 5d726b060c6d2af150c1d486d16591dcd00297a0effe56cb4aa0f73aaa9090c8 644 opt/zapret2/common/nft.sh
 92dc9ee098795e27eeea9e4ceeb850f6ad0a67d8733a86761f2049446c10d4f7 755 opt/zapret2/init.d/openwrt/zapret2
 cde4d43499a44c65d32bb412e22b623bc4f701cacd9860dc488ea47a47ed222a 644 usr/lib/forkop/config/validator.uc
+d7d8056a90e3ae8b3a92839abfd209a64b3d30dbdaf1e6c2ce03bc3dc3b11079 644 usr/lib/forkop/nft/apply.uc
 b51c63b67a62abf0789d3758065a09babfd6749e542cde365dc154a0d4fbb1c1 644 usr/lib/forkop/nft/sections.uc
 16962d7ec1d277beb6a8020a112a456bcf884d27c1044f9e3653a1122e2b159e 644 usr/lib/forkop/service/lifecycle.uc
 cb5a0a951931effff491b05e654b4df7b2089dfdc20a93d8366bda6e25ea33d0 644 usr/lib/forkop/service/state_service.uc

@@ -4,6 +4,8 @@
 
 Мод также исправляет зависание `forkop-state` на чтении журнала. Если `logread` не отвечает 2,5 секунды, служба прекращает чтение и продолжает отвечать на запросы интерфейса.
 
+При применении настроек перенаправление DNS остаётся активным, пока sing-box перечитывает конфигурацию.
+
 ## Установка
 
 Понадобятся [Forkop 2.0.0](https://github.com/ushan0v/forkop/releases/tag/2.0.0) и OpenWrt с пакетным менеджером `apk`. Мод скачивает официальный архив [Zapret2 от bol-van](https://github.com/bol-van/zapret2/releases/tag/v1.0.8), проверяет его SHA-256 и выбирает бинарник для архитектуры роутера. Системные зависимости устанавливаются из репозиториев OpenWrt.
@@ -11,7 +13,7 @@
 ### Одной командой по SSH
 
 ```sh
-s=$(curl -qfsSL https://github.com/TheSanyas/forkop-zapret2/releases/download/v1.0.10/install-online.sh) && sh -c "$s"
+s=$(curl -qfsSL https://github.com/TheSanyas/forkop-zapret2/releases/download/v1.0.11/install-online.sh) && sh -c "$s"
 ```
 
 Для короткой команды нужен curl. Она скачивает установщик, который сверяет SHA-256 архива и спрашивает, нужен ли Zapret2. Для запуска без интерактивного SSH передайте установщику `--with-zapret2` или `--without-zapret2`. Флаг `--check` запускает проверку совместимости.

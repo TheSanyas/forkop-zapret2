@@ -1164,3 +1164,16 @@ diff --git a/fe-app-forkop/src/forkop/tabs/components/styles.ts b/fe-app-forkop/
  /* A definite zero width keeps a long version string from widening the column. */
  .fkp_components-page__block--versions {
      width: 0;
+diff --git a/forkop/files/usr/lib/nft/apply.uc b/forkop/files/usr/lib/nft/apply.uc
+--- a/forkop/files/usr/lib/nft/apply.uc
++++ b/forkop/files/usr/lib/nft/apply.uc
+@@ -160,3 +160,3 @@
+     add_chain("dns_redirect", "{ type nat hook prerouting priority " + constants.NFT_DNS_REDIRECT_PRIORITY + "; policy accept; }");
+-    add_rule("dns_redirect", [ "jump", PAUSE_CHAIN ]);
++    // Keep redirecting DNS while the proxy listener reloads, so queries cannot fall through to another resolver.
+     add_excluded_returns("dns_redirect", excluded);
+@@ -306,3 +306,3 @@
+     add_chain("system_dns_redirect", "{ type nat hook output priority " + constants.NFT_SYSTEM_DNS_REDIRECT_PRIORITY + "; policy accept; }");
+-    add_rule("system_dns_redirect", [ "jump", PAUSE_CHAIN ]);
++    // Keep the loopback redirect active during a reload as well.
+     if (excluded_router)
